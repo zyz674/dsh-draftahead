@@ -1,0 +1,169 @@
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute } from 'node:path'
+import { dshPath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { z } from 'zod'
+import {
+  DEFAULT_CONFIG, LineConfigSchema, LocalConfigSchema, PrivacySchema,
+  type NextCueConfig, type SettingsRequest, type SettingsSnapshot,
+} from '../shared/contracts.ts'
+import type { Host } from './dsh.ts'
+import { identifier, parse, reject } from './http.ts'
+
+const write = { op: z.literal('write'), policyRev: identifier }
+export const settingsSchema = z.union([
+  z.strictObject({ op: z.literal('read') }),
+  z.strictObject({ ...write, section: z.literal('line'), value: LineConfigSchema }),
+  z.strictObject({ ...write, section: z.literal('local'), value: LocalConfigSchema }),
+  z.strictObject({ ...write, section: z.literal('privacy'), value: PrivacySchema }),
+])
+
+function checkSettings({ line, local, privacy }: NextCueConfig) {
+  if (line.route.kind === 'fixed') {
+    parse(identifier, line.route.provider)
+    parse(identifier, line.route.model)
+  }
+  for (const provider of privacy.authorizedProviders) parse(identifier, provider)
+  const mappings = new Set<string>()
+  for (const { provider, fromModel, toModel } of privacy.approvedFallbacks) {
+    for (const id of [provider, fromModel, toModel]) parse(identifier, id)
+    const key = JSON.stringify([provider, fromModel])
+    if (fromModel === toModel || mappings.has(key)) reject('invalid')
+    mappings.add(key)
+  }
+  for (const platform of Object.values(local.shortcuts)) {
+    const used = new Set<string>()
+    for (const binding of Object.values(platform)) {
+      if (binding === null) continue
+      const modifiers = parse(identifier, binding).toLowerCase().split('+')
+      const key = modifiers.pop()!
+      const normalized = [...modifiers.sort(), key].join('+')
+      if (!key || modifiers.some(m => !['alt', 'ctrl', 'shift', 'meta'].includes(m)) ||
+          new Set(modifiers).size !== modifiers.length || used.has(normalized) ||
+          ['backspace', 'delete', 'space', 'altgraph'].includes(key) ||
+          (key === 'enter' && !modifiers.includes('alt')) ||
+          ([...key].length === 1 && !modifiers.some(m => m !== 'shift'))) reject('invalid')
+      used.add(normalized)
+    }
+  }
+}
+
+function locations(profile: Host['profileContext']) {
+  if (!profile?.home || !isAbsolute(profile.home) || !profile.name?.trim() ||
+      /[\\/\0]|[. ]$/.test(profile.name) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(profile.name)) return
+  const dshHome = resolveDshHome(profile.home)
+  const segment = encodeURIComponent(profile.name)
+  return {
+    local: dshPath({ category: 'config', dshHome }, 'dsh-nextcue', segment, 'local.json'),
+    privacy: dshPath({ category: 'data', dshHome }, 'dsh-nextcue', segment, 'privacy.json'),
+  }
+}
+
+async function load<T>(path: string, schema: z.ZodType<T>, defaults: T): Promise<T> {
+  try {
+    return schema.parse(JSON.parse(await readFile(path, 'utf8')))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return defaults
+    throw error
+  }
+}
+
+async function save(path: string, value: unknown, signal: AbortSignal) {
+  const temp = path + '.' + randomUUID() + '.tmp'
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  try {
+    await writeFile(temp, JSON.stringify(value), { signal, mode: 0o600, flag: 'wx' })
+    signal.throwIfAborted()
+    await rename(temp, path)
+  } finally {
+    await rm(temp, { force: true })
+  }
+}
+
+export function createSettings(ctx: Host, row: Record<string, unknown>, invalidate: () => void) {
+  // Cordis throws on direct access to an absent optional service.
+  const paths = locations(Object.hasOwn(ctx, 'profileContext') ? ctx.profileContext : ctx.get?.('profileContext'))
+  const lifetime = new AbortController()
+  let policyRev: string = randomUUID()
+  let config: NextCueConfig | undefined
+  let writing = false
+  let saving: Promise<void> | undefined
+
+  // Loader config is flat and can have unrelated keys. Never project those to the Client.
+  const ready = (async () => {
+    const line = LineConfigSchema.parse({
+      ...DEFAULT_CONFIG.line,
+      ...Object.fromEntries(Object.entries(row).filter(([key]) => Object.hasOwn(DEFAULT_CONFIG.line, key))),
+    })
+    const local = paths ? await load(paths.local, LocalConfigSchema, DEFAULT_CONFIG.local) : DEFAULT_CONFIG.local
+    const privacy = paths ? await load(paths.privacy, PrivacySchema, DEFAULT_CONFIG.privacy) : DEFAULT_CONFIG.privacy
+    lifetime.signal.throwIfAborted()
+    checkSettings({ line, local, privacy })
+    config = { line, local, privacy }
+  })().catch(() => { config = undefined })
+
+  function editor() {
+    const entry = ctx.fiber?.entry
+    const service = ctx.get?.('configEditor')
+    return entry && typeof service?.edit === 'function' ? { entry, service } : undefined
+  }
+
+  function snapshot(): SettingsSnapshot {
+    if (lifetime.signal.aborted) reject('unavailable')
+    if (!config) reject('storage_failed')
+    if (writing) reject('stale')
+    return { config, policyRev, canEditLine: !!editor() }
+  }
+
+  function rotate() {
+    policyRev = randomUUID()
+    invalidate()
+  }
+
+  async function handle(request: SettingsRequest) {
+    const current = snapshot()
+    if (request.op === 'read') return current
+    if (request.policyRev !== current.policyRev) reject('stale')
+    const next = { ...current.config, [request.section]: request.value }
+    checkSettings(next)
+    const target = editor()
+    if (request.section === 'line' && !target) reject('unavailable')
+    if (request.section !== 'line' && !paths) reject('storage_failed')
+
+    // Claim the revision synchronously. Block material collection and cancel
+    // existing work before the first await, including a potentially slow reload.
+    writing = true
+    rotate()
+    try {
+      if (request.section === 'line') {
+        await target!.service.edit(target!.entry, previous => {
+          lifetime.signal.throwIfAborted()
+          return { ...previous, ...request.value }
+        })
+      } else {
+        saving = save(paths![request.section], request.value, lifetime.signal)
+        await saving
+      }
+    } catch {
+      reject('storage_failed')
+    } finally {
+      saving = undefined
+      writing = false
+    }
+    // A successful Loader edit may already have replaced this entire scope.
+    if (lifetime.signal.aborted) reject('stale')
+    config = next
+    return snapshot()
+  }
+
+  return {
+    ready, snapshot, handle,
+    async dispose() {
+      lifetime.abort()
+      rotate()
+      config = undefined
+      // Wait for file cleanup, never for configEditor (which can itself cause this reload).
+      await saving?.catch(() => {})
+    },
+  }
+}

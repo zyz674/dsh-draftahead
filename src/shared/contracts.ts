@@ -1,14 +1,11 @@
 import { z } from 'zod'
+import { ACTIONS, FAILURE_CODES, GENERAL_FAILURE_CODES, LIMITS, OUTCOMES, PLATFORMS,
+  REASONING_OFF_STATES, ROUTE_FAILURE_CODES, TURN_PHASES } from './constants.ts'
+
+export { ACTIONS, DEFAULT_CONFIG, DEFAULT_SHORTCUTS, FAILURE_CODES, LIMITS, OUTCOMES, PATHS,
+  PLATFORMS, REASONING_OFF_STATES, ROUTE_FAILURE_CODES, TURN_PHASES } from './constants.ts'
 
 // NextCue v1 frozen shared contracts. Plugin-owned types, not declarations of DSH APIs.
-export const LIMITS = {
-  debounceMs: 800,
-  minDraftChars: 3,
-  timeoutMs: 5000,
-  maxCandidates: 3,
-  similarEdits: 3,
-  rulesPerScope: 15,
-} as const
 
 const id = z.string().regex(/^\S(?:.*\S)?$/u)
 const positiveInt = z.int().positive()
@@ -16,7 +13,6 @@ const revision = z.int().nonnegative()
 export const ModelRefSchema = z.strictObject({ provider: id, model: id })
 export type ModelRef = z.infer<typeof ModelRefSchema>
 
-export const REASONING_OFF_STATES = ['supported', 'unconfirmed', 'none'] as const
 export type ReasoningOffState = typeof REASONING_OFF_STATES[number]
 export const ModelChoiceSchema = z.strictObject({
   provider: id,
@@ -41,21 +37,9 @@ export const LineConfigSchema = z.strictObject({
 })
 export type LineConfig = z.infer<typeof LineConfigSchema>
 
-export const PLATFORMS = ['windows', 'linux', 'macos'] as const
-export const ACTIONS = ['accept', 'partial', 'next', 'previous', 'dismiss', 'manual'] as const
 export type Platform = typeof PLATFORMS[number]
 export type ShortcutAction = typeof ACTIONS[number]
 const bindings = z.record(z.enum(ACTIONS), id.nullable())
-const common = {
-  accept: 'Tab', partial: 'Ctrl+ArrowRight',
-  next: 'Alt+ArrowDown', previous: 'Alt+ArrowUp',
-  dismiss: 'Escape', manual: 'Ctrl+Alt+Enter',
-} as const
-export const DEFAULT_SHORTCUTS = {
-  windows: common,
-  linux: common,
-  macos: { ...common, partial: 'Alt+ArrowRight' }, // Option + →
-} as const satisfies Record<Platform, Record<ShortcutAction, string>>
 
 const periodLimit = z.strictObject({
   requests: positiveInt.nullable(),
@@ -124,32 +108,8 @@ export const ConfigSchema = z.strictObject({
   privacy: PrivacySchema,
 })
 export type NextCueConfig = z.infer<typeof ConfigSchema>
-export const DEFAULT_CONFIG = {
-  line: {
-    enabled: false, nextMessage: true, draftContinuation: false,
-    debounceMs: LIMITS.debounceMs, maxCandidates: LIMITS.maxCandidates,
-    route: { kind: 'follow_session' }, performance: 'balanced',
-  },
-  local: {
-    shortcuts: DEFAULT_SHORTCUTS,
-    custom: { inputTokens: 3500, outputTokens: 200, temperature: null, timeoutMs: LIMITS.timeoutMs },
-    learningPaused: false, maxGlobalRules: LIMITS.rulesPerScope, maxProjectRules: LIMITS.rulesPerScope,
-    budget: null,
-  },
-  privacy: {
-    mode: 'standard',
-    permissions: {
-      sessionContext: true, globalPreferences: true, projectPreferences: true,
-      draft: false, historyAnalysis: false, historyToModel: false,
-      feedbackLearning: false, feedbackToModel: false,
-    },
-    authorizedProviders: [],
-    approvedFallbacks: [],
-  },
-} as const satisfies NextCueConfig
 
 // POST /turn binds a view to a live round, an idle draft snapshot, or a manual-only latest completed turn.
-export const TURN_PHASES = ['running', 'idle', 'latest_completed'] as const
 export type TurnPhase = typeof TURN_PHASES[number]
 export const TurnRequestSchema = z.strictObject({
   sessionId: id,
@@ -183,17 +143,7 @@ export const ModelLineSchema = z.union([
 ])
 export type ModelLine = z.infer<typeof ModelLineSchema>
 
-const GENERAL_FAILURE_CODES = [
-  'invalid', 'forbidden', 'stale', 'unavailable',
-  'budget_paused', 'timeout', 'invalid_stream', 'storage_failed',
-] as const
-export const ROUTE_FAILURE_CODES = ['provider_unauthorized', 'reasoning_unconfirmed'] as const
 export type RouteFailureCode = typeof ROUTE_FAILURE_CODES[number]
-export const FAILURE_CODES = [
-  'invalid', 'forbidden', 'stale', 'unavailable',
-  ...ROUTE_FAILURE_CODES,
-  'budget_paused', 'timeout', 'invalid_stream', 'storage_failed',
-] as const
 export type FailureCode = typeof FAILURE_CODES[number]
 
 export const ApiFailureSchema = z.union([
@@ -265,9 +215,6 @@ export type MemoryCard = {
   | (Pick<RuleProposal, 'id' | 'scope' | 'rule' | 'non_authorizing'> & { source: 'manual' })
   | (RuleProposal & { source: 'history' | 'feedback' })
 )
-export const OUTCOMES = [
-  'accepted_verbatim', 'accepted_edited', 'partial_accepted', 'dismissed_or_ignored',
-] as const
 export type Outcome = typeof OUTCOMES[number]
 export type FeedbackEvent = {
   requestId: string
@@ -303,17 +250,6 @@ export type PeriodStats = {
   budget: 'off' | 'active' | 'warning' | 'paused' | 'unknown'
 }
 export type Statistics = { day: PeriodStats; month: PeriodStats }
-
-// All paths are exact owner-only POSTs. JSON except for successful predict.
-export const PATHS = {
-  turn: '/api/dsh-nextcue/v1/turn',
-  predict: '/api/dsh-nextcue/v1/predict',
-  settings: '/api/dsh-nextcue/v1/settings',
-  models: '/api/dsh-nextcue/v1/models',
-  memory: '/api/dsh-nextcue/v1/memory',
-  feedback: '/api/dsh-nextcue/v1/feedback',
-  stats: '/api/dsh-nextcue/v1/stats',
-} as const satisfies Record<keyof NextCueApi, `/api/dsh-nextcue/v1/${string}`>
 
 export type SettingsRequest = { op: 'read' } | {
   [K in keyof NextCueConfig]: {
