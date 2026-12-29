@@ -776,29 +776,8 @@ test('Phase 2 draft continuation: 800ms debounce, >=3 grapheme threshold, whites
   assert.equal(f.state.calls.length, 0)
 
   t.mock.timers.tick(1)
-  await new Promise((resolve, reject) => {
-    const check = () => {
-      if (controller.getSnapshot().prediction.state === 'Ready') {
-        unsubReady()
-        resolve()
-      }
-    }
-    const unsubReady = controller.subscribe(check)
-    check()
-    setImmediate(() => {
-      check()
-      if (controller.getSnapshot().prediction.state !== 'Ready') {
-        setImmediate(() => {
-          check()
-          if (controller.getSnapshot().prediction.state !== 'Ready') {
-            unsubReady()
-            reject(new Error(`expected Ready, got ${controller.getSnapshot().prediction.state}`))
-          }
-        })
-      }
-    })
-  })
-  assert.equal(controller.getSnapshot().prediction.state, 'Ready')
+  // Disk-backed admission spans multiple I/O turns. Keep the exact debounce boundary above.
+  await t.waitFor(() => assert.equal(controller.getSnapshot().prediction.state, 'Ready'), { timeout: 2000 })
   const draftPredictCall = calls.findLast(c => c.path === PATHS.predict)
   assert.equal(draftPredictCall.body.mode, 'draft_continuation')
   assert.equal(draftPredictCall.body.trigger, 'pause')

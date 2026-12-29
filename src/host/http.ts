@@ -42,10 +42,11 @@ export function parse<T>(schema: z.ZodType<T>, input: unknown): T {
 function sameAuthority(headers: Headers): boolean {
   const host = headers.get('host')
   const origin = headers.get('origin')
-  if (!host || /[\s\\/@?#,]/.test(host) || headers.get('sec-fetch-site')?.toLowerCase() === 'cross-site') return false
+  // URL silently removes an empty port. Headers can join duplicate fields with commas.
+  if (!host || /[\s\\/@?#,]|:$/.test(host) || /cross-site|,/i.test(headers.get('sec-fetch-site') ?? '')) return false
   try {
     if (origin === null) return !!new URL('http://' + host).hostname
-    if (!/^https?:\/\/[^\s\\/@?#,]+$/i.test(origin)) return false
+    if (!/^https?:\/\/[^\s\\/@?#,]+$/i.test(origin) || origin.endsWith(':')) return false
     const source = new URL(origin)
     return source.host === new URL(source.protocol + '//' + host).host
   } catch {

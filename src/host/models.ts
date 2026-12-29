@@ -6,11 +6,6 @@ import { identifier, Refusal, reject } from './http.ts'
 
 export const modelsSchema = z.strictObject({ sessionId: identifier.optional() })
 
-// Phase 4 owns the ledger. Do not spend against an unenforceable configured limit.
-export function checkBudget({ budget }: NextCueConfig['local']) {
-  if (budget && [budget.day, budget.month].some(p => p.requests || p.tokens || p.amount)) reject('unavailable')
-}
-
 function currentModel(ctx: Host, session: Session): ModelRef | undefined {
   const agent = ctx.agents.get(session.id)
   if (agent?.session !== session) return

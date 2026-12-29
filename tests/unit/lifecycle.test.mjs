@@ -17,7 +17,9 @@ test('built plugin mounts and unmounts with actual Cordis and mock DSH services'
   for (const [name, value] of Object.entries({ connection, sessions: {}, agents: {}, llm: {} })) ctx.provide(name, value)
   const fiber = await ctx.plugin(plugin, {})
   try {
-    assert.equal(routes.size, 6)
+    assert.equal(routes.size, 7)
+    assert.deepEqual([...routes.keys()].sort(), Object.values(PATHS).sort())
+    await fails(routes.get(PATHS.stats).fetch(request(PATHS.stats, { op: 'read' })), 'storage_failed')
     const read = await ok(routes.get(PATHS.settings).fetch(request(PATHS.settings, { op: 'read' })))
     assert.equal(read.canEditLine, false)
     assert.equal(read.config.line.enabled, false)
@@ -49,6 +51,7 @@ test('built Host resolves optional Cordis workspace ownership and drops draft re
     assert.equal((await run()).at(-1).type, 'done')
     await run()
     assert.equal(f.state.calls.length, 1)
+    assert.equal((await ok(f.post('stats', { op: 'read' }))).day.requests, 1)
     f.state.workspace = { id: 'project' }
     f.ctx.workspaceRegistry.resolveBySession = id => ['session', 'past'].includes(id) ? f.state.workspace : undefined
     const memory = await ok(f.post('memory', { op: 'read', scope: 'project', sessionId: 'session' }))

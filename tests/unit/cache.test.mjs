@@ -198,7 +198,7 @@ test('policy, budget, compaction, session disposal and unload invalidate warm en
   await run(2)
   const day = { requests: 1, tokens: null, amount: null }
   snapshot = await ok(f.write(snapshot, 'local', { budget: { day, month: day, currency: 'CNY', alertFraction: null } }))
-  await fails(f.post('predict', await f.draft(input.draft)), 'unavailable')
+  await fails(f.post('predict', await f.draft(input.draft)), 'budget_paused')
   snapshot = await ok(f.write(snapshot, 'local', { budget: null }))
   const old = await run(3)
   f.append('compaction/end', {})

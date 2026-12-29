@@ -3,23 +3,26 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { ConfigSchema, DEFAULT_CONFIG, PATHS } from '../../src/shared/contracts.ts'
-import { fails, fixture, headers, ok, provider } from './fixture.mjs'
+import { fails, fixture, frames, headers, ok, provider, request } from './fixture.mjs'
 
-test('six exact buffered POSTs recheck Host/Origin through the internal bridge, no-store even on rejection', async t => {
+test('seven exact buffered POSTs recheck Host/Origin through the internal bridge, no-store even on rejection', async t => {
   const f = await fixture(t)
-  assert.deepEqual([...f.routes.keys()].sort(), [PATHS.feedback, PATHS.memory, PATHS.models, PATHS.predict, PATHS.settings, PATHS.turn])
+  assert.equal(f.routes.size, 7)
+  assert.deepEqual([...f.routes.keys()].sort(), Object.values(PATHS).sort())
   for (const route of f.routes.values()) {
     assert.deepEqual(route.methods, ['POST'])
     assert.equal(route.requestBody, 'buffered')
   }
   for (const invalid of [
     { ...headers, host: '' }, { ...headers, host: 'bad/host' }, { ...headers, host: 'invalid:badport' },
+    { ...headers, host: 'localhost:', origin: 'http://localhost' },
+    { ...headers, host: 'localhost', origin: 'http://localhost:' },
     { ...headers, origin: 'null' },
     { ...headers, origin: 'http://localhost:4020' }, { ...headers, origin: 'https://evil.com' },
     { ...headers, origin: 'file://localhost:4010' }, { ...headers, origin: 'http://localhost:4010/path' },
-    { ...headers, 'sec-fetch-site': 'cross-site' },
+    { ...headers, 'sec-fetch-site': 'cross-site' }, { ...headers, 'sec-fetch-site': 'cross-site, same-origin' },
   ]) {
-    for (const endpoint of ['settings', 'memory', 'feedback']) {
+    for (const endpoint of Object.keys(PATHS)) {
       await fails(f.post(endpoint, { op: 'read' }, { headers: invalid }), 'forbidden')
     }
   }
@@ -28,11 +31,26 @@ test('six exact buffered POSTs recheck Host/Origin through the internal bridge, 
   } }))
   const { origin, ...noOrigin } = headers
   await ok(f.post('settings', { op: 'read' }, { headers: noOrigin }))
-  for (const options of [
-    { method: 'PUT' }, { headers: { ...headers, 'content-type': 'text/plain' } },
-    { headers: { ...headers, 'content-length': '65537' } }, { headers: { ...headers, 'content-length': '3' } },
-    { body: ' '.repeat(65536) + '{"op":"read"}' }, { body: '{invalid' }, { body: new Uint8Array([255]) },
-  ]) await fails(f.post('settings', { op: 'read' }, options), 'invalid')
+  const { mode, trigger, ...key } = await f.manual()
+  const valid = {
+    settings: { op: 'read' }, models: {}, turn: { sessionId: key.sessionId, viewId: key.viewId, phase: 'latest_completed' },
+    predict: { ...key, mode, trigger }, feedback: { ...key, index: 0, action: 'shown' },
+    memory: { op: 'read', scope: 'global' }, stats: { op: 'clear' },
+  }
+  for (const [endpoint, path] of Object.entries(PATHS)) {
+    for (const options of [
+      { method: 'PUT' }, { headers: { ...headers, 'content-type': 'text/plain' } },
+      { headers: { ...headers, 'content-length': '65537' } }, { headers: { ...headers, 'content-length': '3' } },
+      { body: ' '.repeat(65536) + JSON.stringify(valid[endpoint]) }, { body: '{invalid' }, { body: new Uint8Array([255]) },
+    ]) await fails(f.post(endpoint, valid[endpoint], options), 'invalid')
+    await fails(f.post(endpoint, { ...valid[endpoint], text: 'sk-private' }), 'invalid')
+    for (const suffix of ['/', '?op=read']) {
+      const response = await f.routes.get(path).fetch(request(path + suffix, valid[endpoint]))
+      assert.equal(response.headers.get('cache-control'), 'no-store')
+      await fails(response, 'invalid')
+    }
+  }
+  assert.equal(f.state.prepared.length, 0)
 })
 
 test('reject extra fields, foreign paths, client route and authorization overrides, and dangerous shortcuts', async t => {
@@ -57,6 +75,45 @@ test('reject extra fields, foreign paths, client route and authorization overrid
     await fails(f.post('predict', { ...input, ...extra }), 'invalid')
   }
   assert.equal(f.state.prepared.length, 0)
+})
+
+test('strict mode across all routes permits redacted current context and local counts but no learning or draft', async t => {
+  const f = await fixture(t)
+  f.state.workspace = { id: 'owned' }
+  const s = await f.enableDraft()
+  const permissions = Object.fromEntries(Object.keys(s.config.privacy.permissions).map(k => [k, k === 'sessionContext']))
+  for (const key of Object.keys(permissions).filter(k => !permissions[k])) {
+    await fails(f.write(s, 'privacy', { mode: 'strict', permissions: { ...permissions, [key]: true } }), 'invalid')
+  }
+  const { policyRev } = await ok(f.write(s, 'privacy', { mode: 'strict', permissions }))
+  const sessionId = f.session.id
+  const models = await ok(f.post('models', { sessionId }))
+  assert.equal(models.current.provider, provider)
+  assert.doesNotMatch(JSON.stringify(models), /sk-private|headers|apiKey/)
+  await fails(f.turn('idle'), 'forbidden')
+  const input = await f.manual()
+  await fails(f.post('predict', { ...input, mode: 'draft_continuation', draft: 'private-draft' }), 'forbidden')
+  const project = { scope: 'project', sessionId }
+  await fails(f.post('memory', { op: 'save', ...project, policyRev, rule: '项目偏好', enabled: true }), 'forbidden')
+  await fails(f.post('memory', { op: 'authorize_history', sessionId, policyRev, historySessionIds: ['past'] }), 'forbidden')
+  assert.deepEqual(await ok(f.post('memory', { op: 'read', ...project })),
+    { policyRev, cards: [], historySessionIds: [], availableHistorySessions: [] })
+  await frames(f.post('predict', input))
+  const { mode, trigger, ...key } = input
+  for (const action of ['shown', 'accept']) {
+    assert.deepEqual(await ok(f.post('feedback', { ...key, index: 0, action })), { recorded: true })
+  }
+  f.append('turn/start', { turn: 2 })
+  f.append('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '改写 sk-private' }] })
+  f.end(2)
+  const result = await ok(f.post('stats', { op: 'read' }))
+  assert.equal(result.day.outcomes.accepted_edited, 1)
+  assert.doesNotMatch(JSON.stringify(result), /只读|改写|sk-private|requestId/)
+  await f.dispose()
+  assert.equal(f.state.calls.length, 1)
+  assert.doesNotMatch(JSON.stringify(f.state.calls), /private-draft|sk-private|authorized_preferences|authorized_history/)
+  await assert.rejects(readFile(join(f.home, 'data', 'dsh-nextcue', 'default', 'memory', 'projects', 'owned.json')),
+    { code: 'ENOENT' })
 })
 
 test('default disabled, settings write one section at a time, CAS and independent remount persistence', async t => {

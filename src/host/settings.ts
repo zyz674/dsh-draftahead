@@ -59,6 +59,10 @@ function locations(profile: Host['profileContext']) {
     local: dshPath({ category: 'config', dshHome }, 'dsh-nextcue', segment, 'local.json'),
     privacy: dshPath({ category: 'data', dshHome }, 'dsh-nextcue', segment, 'privacy.json'),
     memory: dshPath({ category: 'data', dshHome }, 'dsh-nextcue', segment, 'memory'),
+    stats: {
+      ledger: dshPath({ category: 'data', dshHome }, 'dsh-nextcue', segment, 'ledger.json'),
+      display: dshPath({ category: 'state', dshHome }, 'dsh-nextcue', segment, 'stats.json'),
+    },
   }
 }
 
@@ -71,7 +75,7 @@ export async function load<T>(path: string, schema: z.ZodType<T>, defaults: T): 
   }
 }
 
-export async function saveFiles(files: [string, unknown][], signal: AbortSignal,
+export async function saveFiles(files: [string, unknown][], signal?: AbortSignal,
   guard?: () => void, changed?: () => void) {
   const staged: [string, string][] = []
   try {
@@ -82,7 +86,7 @@ export async function saveFiles(files: [string, unknown][], signal: AbortSignal,
       await writeFile(temp, JSON.stringify(value), { signal, mode: 0o600, flag: 'wx' })
     }
     // No yield between the last ownership/revocation check and publication.
-    signal.throwIfAborted()
+    signal?.throwIfAborted()
     guard?.()
     try {
       for (const [temp, path] of staged) renameSync(temp, path)
@@ -180,7 +184,7 @@ export function createSettings(ctx: Host, row: Record<string, unknown>, invalida
   }
 
   return {
-    ready, snapshot, handle, change, rotate, partition: paths?.partition, memoryRoot: paths?.memory,
+    ready, snapshot, handle, change, rotate, partition: paths?.partition, memoryRoot: paths?.memory, stats: paths?.stats,
     signal: lifetime.signal,
     async dispose() {
       lifetime.abort()

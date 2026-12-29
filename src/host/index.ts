@@ -10,10 +10,11 @@ import { createFeedback, feedbackSchema } from './feedback.ts'
 import { workspaceId } from './history.ts'
 import { failure, identifier, json, parse, readBody, reject } from './http.ts'
 import { createMemory, memorySchema } from './memory.ts'
-import { checkBudget, listModels, modelsSchema, prepare, routeFor } from './models.ts'
+import { listModels, modelsSchema, prepare, routeFor } from './models.ts'
 import { predict } from './predict.ts'
 import { createRequests } from './requests.ts'
 import { createSettings, settingsSchema } from './settings.ts'
+import { createStats, statsSchema } from './stats.ts'
 import { createTurns } from './turns.ts'
 
 export const name = 'dsh-nextcue'
@@ -47,7 +48,8 @@ export function apply(ctx: Host, config: Record<string, unknown> = {}) {
       feedback.invalidate()
     })
     const memory = createMemory(scope, settings)
-    const feedback = createFeedback(scope, settings, memory, requests.busy)
+    const stats = createStats(settings, () => feedback.cancel())
+    const feedback = createFeedback(scope, settings, memory, requests.busy, stats)
 
     function active(id: string): Session {
       const session = scope.sessions.get(id)
@@ -62,6 +64,9 @@ export function apply(ctx: Host, config: Record<string, unknown> = {}) {
       if (path === PATHS.settings) return json(await settings.handle(parse(settingsSchema, input)))
       const snapshot = settings.snapshot()
       const { config, policyRev } = snapshot
+      if (path === PATHS.stats) {
+        return json(await stats.handle(parse(statsSchema, input), AbortSignal.any([settings.signal, request.signal])))
+      }
       if (path === PATHS.memory) {
         const data = parse(memorySchema, input)
         if (data.op !== 'read' && data.policyRev === policyRev) feedback.cancel()
@@ -71,7 +76,7 @@ export function apply(ctx: Host, config: Record<string, unknown> = {}) {
         const data = parse(feedbackSchema, input)
         if (data.policyRev !== policyRev) reject('stale')
         const session = active(data.sessionId)
-        return json({ recorded: feedback.report(data, session, workspaceId(scope, session.id)) })
+        return json({ recorded: await feedback.report(data, session, workspaceId(scope, session.id)) })
       }
       if (path === PATHS.models) {
         const { sessionId } = parse(modelsSchema, input)
@@ -105,7 +110,6 @@ export function apply(ctx: Host, config: Record<string, unknown> = {}) {
       parse(identifier, data.turnId)
       parse(identifier, data.requestId)
       const anchor = turns.verify(data, session)
-      checkBudget(config.local)
       const options = parameters(config)
       const { requestId, viewId, sessionId, turnId, draftRev } = data
       const key = { requestId, viewId, sessionId, turnId, draftRev, policyRev }
@@ -114,6 +118,8 @@ export function apply(ctx: Host, config: Record<string, unknown> = {}) {
       if (data.trigger !== 'completed') requests.cancel(undefined, viewId)
       return requests.run(request, options.timeout, session, viewId, async job => {
         const { signal } = job.controller
+        await stats.check()
+        signal.throwIfAborted()
         const { context, seq } = await turns.resolve(anchor, data.trigger === 'completed', signal, options.turns)
         signal.throwIfAborted()
         const workspace = workspaceId(scope, sessionId)
@@ -138,7 +144,7 @@ export function apply(ctx: Host, config: Record<string, unknown> = {}) {
           limit: options.limit, turns: options.turns, inputTokens, timeout: options.timeout,
         }, prompt, draft)
         return predict(job, key, call, prompt, options.limit, draft, cache.entry(session, hash), isCurrent,
-          feedback.register(key, session, workspace, !!workspace && learningAllowed(config)))
+          feedback.register(key, session, workspace, !!workspace && learningAllowed(config)), stats)
       })
     }
 
@@ -158,7 +164,7 @@ export function apply(ctx: Host, config: Record<string, unknown> = {}) {
         requests.cancel(session)
       }
     }))
-    for (const path of [PATHS.settings, PATHS.models, PATHS.turn, PATHS.predict, PATHS.memory, PATHS.feedback]) {
+    for (const path of Object.values(PATHS)) {
       scope.effect(() => scope.connection.fetch.register({
         path, methods: ['POST'], requestBody: 'buffered',
         fetch: request => dispatch(path, request).catch(failure),
@@ -167,6 +173,7 @@ export function apply(ctx: Host, config: Record<string, unknown> = {}) {
     scope.effect(() => async () => {
       await settings.dispose()
       await memory.drain()
+      await stats.drain()
     })
   })
 }

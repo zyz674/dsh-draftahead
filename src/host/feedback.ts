@@ -10,8 +10,9 @@ import type { Host, Session } from './dsh.ts'
 import { checkOwner, workspaceId } from './history.ts'
 import { identifier, reject } from './http.ts'
 import type { createMemory } from './memory.ts'
-import { checkBudget, prepare, routeFor } from './models.ts'
+import { prepare, routeFor } from './models.ts'
 import type { createSettings } from './settings.ts'
+import type { createStats } from './stats.ts'
 
 export const feedbackSchema = RequestKeySchema.extend({
   requestId: identifier, viewId: identifier, sessionId: identifier, turnId: identifier, policyRev: identifier,
@@ -32,7 +33,8 @@ type Sample = {
 
 // Aggregate statistics do not confer a learning grant. Only the short-lived
 // association has access to the original six-field key, never the public summary.
-export function createTracker(onOutcome: (sample: Sample, event: FeedbackEvent) => void) {
+export function createTracker(onOutcome: (sample: Sample, event: FeedbackEvent) => void,
+  record?: ReturnType<typeof createStats>['record']) {
   const issued = new Map<string, Sample>()
   const seen = new Set<string>()
   let pending = 0
@@ -63,7 +65,9 @@ export function createTracker(onOutcome: (sample: Sample, event: FeedbackEvent) 
     issued.delete(requestId)
     outcomes[outcome]++
     pending--
+    const saved = record?.(requestId, outcome)
     onOutcome(sample, { requestId, at: new Date().toISOString(), outcome, ...diff && { redactedDiff: diff } })
+    return saved ?? true
   }
 
   function report(request: FeedbackRequest, session: Session, workspace: string | null) {
@@ -73,17 +77,22 @@ export function createTracker(onOutcome: (sample: Sample, event: FeedbackEvent) 
         s.expires <= Date.now() || !s.candidates[index] ||
         Object.keys(s.key).some(k => s.key[k as keyof RequestKey] !== request[k as keyof RequestKey])) return false
     if (action === 'shown') {
-      if (s.shown) return false
-      s.shown = true
+      if (seen.has(requestId)) return false
       seen.add(requestId)
-      pending++
-      return true
+      // An ID already persisted by another mount must never claim its pending outcome.
+      const confirm = (saved: boolean) => {
+        if (!saved) return false
+        s.shown = true
+        pending++
+        return true
+      }
+      return record ? record(requestId, null).then(confirm) : confirm(true)
     }
     if (!s.shown) return false
-    if (action === 'partial') finish(s, 'partial_accepted')
+    if (action === 'partial') return finish(s, 'partial_accepted')
     else if (s.accepted !== undefined) return false
     else if (action === 'accept') s.accepted = index
-    else finish(s, 'dismissed_or_ignored')
+    else return finish(s, 'dismissed_or_ignored')
     return true
   }
 
@@ -101,8 +110,10 @@ export function createTracker(onOutcome: (sample: Sample, event: FeedbackEvent) 
     if (!text.trim()) return
     const s = matches[0]!
     const candidate = s.candidates[s.accepted!]!
-    if (candidate.hash === digest(text)) finish(s, 'accepted_verbatim')
-    else finish(s, 'accepted_edited', candidate.redacted && editDiff(candidate.redacted, text))
+    const saved = candidate.hash === digest(text) ? finish(s, 'accepted_verbatim')
+      : finish(s, 'accepted_edited', candidate.redacted && editDiff(candidate.redacted, text))
+    // There is no HTTP caller for a real session event. Keep the persisted sample pending on failure.
+    if (saved instanceof Promise) void saved.catch(() => {})
   }
 
   function discard(session?: Session) {
@@ -120,7 +131,7 @@ type Task = {
 }
 
 export function createFeedback(ctx: Host, settings: ReturnType<typeof createSettings>,
-  memory: ReturnType<typeof createMemory>, busy: () => boolean) {
+  memory: ReturnType<typeof createMemory>, busy: () => boolean, stats: ReturnType<typeof createStats>) {
   const tasks = new Map<string, Task>()
   const running = new WeakSet<Session>()
 
@@ -145,10 +156,10 @@ export function createFeedback(ctx: Host, settings: ReturnType<typeof createSett
       signal.throwIfAborted()
       checkOwner(ctx, session, workspace)
       if (settings.snapshot().policyRev !== policyRev || running.has(session)) reject('stale')
-      checkBudget(local)
       const current = routeFor(ctx, session, config)
       if (current.provider !== route.provider || current.model !== route.model) reject('stale')
     }
+    await stats.check()
     guard()
     const batch = await memory.batch(workspace, snapshot)
     if (!batch) return
@@ -159,6 +170,8 @@ export function createFeedback(ctx: Host, settings: ReturnType<typeof createSett
     guard()
     const prompt = buildB3(digest({ ...settings.partition, workspaceId: workspace }), batch.visible, batch.edits, inputTokens)
     if (!prompt) return
+    await stats.check()
+    guard()
     let text = ''
     for await (const chunk of call.stream({
       ...call.config, system: prompt.system, signal,
@@ -211,7 +224,7 @@ export function createFeedback(ctx: Host, settings: ReturnType<typeof createSett
       if (task.ready) schedule(task, workspace, snapshot)
       else tasks.delete(workspace)
     }).catch(() => { if (tasks.get(workspace) === task) tasks.delete(workspace) })
-  })
+  }, stats.record)
 
   function event(session: Session, event: SessionEvent) {
     if (event.type === 'turn/start') running.add(session)

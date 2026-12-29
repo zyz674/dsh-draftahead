@@ -1,15 +1,17 @@
+import { readUsage } from '../core/billing.ts'
 import { ModelLines } from '../core/stream.ts'
 import type { ModelLine, PredictionFrame, RequestKey } from '../shared/contracts.ts'
 import type { CacheEntry } from './cache.ts'
 import type { PreparedCall } from './dsh.ts'
 import { Refusal, reject } from './http.ts'
 import type { Job } from './requests.ts'
+import type { createStats, Settle } from './stats.ts'
 
 type Terminal = Exclude<PredictionFrame, { type: 'candidate' }>
 
-export function predict(job: Job, key: RequestKey, call: PreparedCall, prompt: { system: string; text: string },
+export async function predict(job: Job, key: RequestKey, call: PreparedCall, prompt: { system: string; text: string },
   limit: number, draft: string | undefined, cache: CacheEntry, isCurrent: () => boolean,
-  issued: (text: string) => void) {
+  issued: (text: string) => void, stats: ReturnType<typeof createStats>) {
   const { signal } = job.controller
   signal.throwIfAborted()
   if (!isCurrent()) reject('stale')
@@ -19,6 +21,8 @@ export function predict(job: Job, key: RequestKey, call: PreparedCall, prompt: {
   const texts: string[] = []
   let silent = false
   let closed = false
+  let usage = readUsage()
+  let settle: Settle | undefined
   let sink: ReadableStreamDefaultController<Uint8Array>
 
   function send(frame: PredictionFrame) {
@@ -33,6 +37,7 @@ export function predict(job: Job, key: RequestKey, call: PreparedCall, prompt: {
     closed = true
     signal.removeEventListener('abort', onAbort)
     job.close()
+    settle?.(usage)
     if (frame && !silent) {
       send(frame)
       sink.close()
@@ -71,6 +76,7 @@ export function predict(job: Job, key: RequestKey, call: PreparedCall, prompt: {
       })
       for await (const chunk of chunks) {
         if (closed) return
+        if (chunk.type === 'usage') usage = readUsage(chunk.usage)
         if (!isCurrent()) return finish({ ...key, type: 'error', code: 'stale' })
         if (chunk.type === 'text-delta') {
           if (typeof chunk.text !== 'string' || (silent && chunk.text)) reject('invalid_stream')
@@ -87,16 +93,23 @@ export function predict(job: Job, key: RequestKey, call: PreparedCall, prompt: {
     finish({ ...key, type: 'error', code: 'invalid_stream' })
   }
 
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      sink = controller
-      signal.addEventListener('abort', onAbort, { once: true })
-      if (cache.hit) {
-        for (const text of cache.hit) candidate(text)
-        complete()
-      } else void consume(prompt)
-    },
-    cancel() { finish() },
-  })
-  return new Response(body, { headers: { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' } })
+  function launch(reservation?: Settle) {
+    settle = reservation
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        sink = controller
+        signal.addEventListener('abort', onAbort, { once: true })
+        if (cache.hit) {
+          for (const text of cache.hit) candidate(text)
+          complete()
+        } else void consume(prompt)
+      },
+      cancel() { finish() },
+    })
+    return new Response(body, { headers: { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' } })
+  }
+  if (!cache.hit) return stats.reserve(key.requestId, call.config, signal, isCurrent, launch)
+  await stats.check()
+  if (!isCurrent()) reject('stale')
+  return launch()
 }

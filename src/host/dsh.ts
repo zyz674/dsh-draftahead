@@ -1,7 +1,7 @@
 // Structural subset of the 0.4.0-rc.1 interfaces in 00 §§2–5.
 // The plugin never receives a session writer, a tool registry or a send action.
 import type { SessionEvent } from '../core/session.ts'
-import type { ModelRef } from '../shared/contracts.ts'
+import type { ModelRef, TokenUsage } from '../shared/contracts.ts'
 
 export type Session = {
   readonly id: string
@@ -43,7 +43,7 @@ export type PreparedCall = {
     signal: AbortSignal
     system: string
     messages: { role: 'user'; content: { type: 'text'; text: string }[] }[]
-  }): AsyncIterable<{ type: string; text?: string; reason?: { kind: string } }>
+  }): AsyncIterable<{ type: string; text?: string; reason?: { kind: string }; usage?: Partial<Record<keyof TokenUsage, number>> }>
 }
 
 type Dispose = () => void | Promise<void>

@@ -216,8 +216,14 @@ test('strict B3 object parsing, authorization rejection, protected evidence, ded
   assert.ok(merged.every(c => c.scope === 'global' && c.non_authorizing))
 })
 
-async function prime(t, response = result) {
+async function setRequestLimit(f, requests) {
+  const day = { requests, tokens: null, amount: null }
+  await ok(f.write(await f.read(), 'local', { budget: { day, month: day, currency: 'CNY', alertFraction: null } }))
+}
+
+async function prime(t, response = result, limit) {
   const f = await setup(t)
+  if (limit) await setRequestLimit(f, limit)
   const entered = Promise.withResolvers()
   const gate = Promise.withResolvers()
   f.state.stream = async function *() {
@@ -250,6 +256,7 @@ test('three repeated substantial changes trigger one independent authorized idle
   assert.match(call.messages[0].content[0].text, /<target_project_id>[0-9a-f]{64}<\/target_project_id>/)
   assert.doesNotMatch(JSON.stringify(call), /sk-private|projectA|sessionId|requestId|toolHistory|tools|只读/)
   assert.equal(call.messages[0].content[0].text.match(/accepted_edited/g).length, 3)
+  assert.equal((await ok(f.post('stats', { op: 'read' }))).month.requests, 3)
   await frames(f.post('predict', await f.manual()))
   assert.equal(f.state.calls.length, 5)
   gate.resolve()
@@ -259,6 +266,7 @@ test('three repeated substantial changes trigger one independent authorized idle
   assert.equal(after.cards[0].source, 'feedback')
   assert.equal(after.cards[0].non_authorizing, true)
   assert.equal((await data(f)).processed, 3)
+  assert.equal((await ok(f.post('stats', { op: 'read' }))).month.requests, 4)
   assert.equal(f.events.length, 16)
   await frames(f.post('predict', await f.manual()))
   assert.match(f.state.calls.at(-1).messages[0].content[0].text, /先给方案，等我确认/)
@@ -268,6 +276,32 @@ test('three repeated substantial changes trigger one independent authorized idle
   await read(f)
   t.mock.timers.tick(2000)
   assert.equal(f.state.calls.length, 6)
+})
+
+test('an exhausted prediction budget pauses a ready B3 batch before preparation, even after stats clear', async t => {
+  const f = await setup(t)
+  await setRequestLimit(f, 3)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (let n = 2; n <= 4; n++) await edit(f, n)
+  assert.equal((await ok(f.post('stats', { op: 'clear' }))).day.budget, 'paused')
+  t.mock.timers.tick(1000)
+  // The B3 admission check and this read use the same profile queue.
+  assert.equal((await ok(f.post('stats', { op: 'read' }))).month.requests, 0)
+  assert.equal((await data(f)).processed, 0)
+  assert.equal(f.state.prepared.length, 3)
+  assert.equal(f.state.calls.length, 3)
+})
+
+test('reserving the last prediction cancels an in-flight B3 without charging or publishing it', async t => {
+  const { f, gate, call } = await prime(t, result, 4)
+  assert.equal(call.signal.aborted, false)
+  await frames(f.post('predict', await f.manual()))
+  assert.equal(call.signal.aborted, true)
+  gate.resolve()
+  await setImmediate()
+  const { day } = await ok(f.post('stats', { op: 'read' }))
+  assert.deepEqual([day.requests, day.budget, f.state.calls.length], [4, 'paused', 5])
+  assert.deepEqual((await read(f)).cards, [])
 })
 
 for (const action of ['pause', 'revoke', 'revoke feedback', 'save', 'clear', 'clear_all', 'dispose session', 'unload',

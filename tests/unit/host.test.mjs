@@ -240,7 +240,7 @@ test('a broken directory or lost off effort never silently becomes a verified mo
   assert.equal(f.state.calls.length, 0)
 })
 
-test('server settings bound candidate and token limits, no dispatch with an unenforceable spending limit', async t => {
+test('server settings bound candidate and token limits, prior calls count when enabling a budget', async t => {
   const f = await fixture(t)
   let snapshot = await f.authorize()
   snapshot = await ok(f.write(snapshot, 'line', { performance: 'fast', route: { kind: 'fixed', ...mainModel } }))
@@ -258,6 +258,6 @@ test('server settings bound candidate and token limits, no dispatch with an unen
   assert.match(call.system, /predict 0 to 1 /)
   const limit = { requests: 1, tokens: null, amount: null }
   await ok(f.write(snapshot, 'local', { budget: { day: limit, month: limit, currency: 'CNY', alertFraction: null } }))
-  await fails(f.post('predict', await f.manual()), 'unavailable')
+  await fails(f.post('predict', await f.manual()), 'budget_paused')
   assert.equal(f.state.calls.length, 2)
 })
