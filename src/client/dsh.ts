@@ -83,9 +83,21 @@ export type SlotRegisterOptions = {
   readonly inject?: unknown
 }
 
+export type SlotStoredEntry = {
+  readonly options?: {
+    readonly id?: string
+    readonly key?: string
+    readonly order?: number
+  }
+  readonly module?: string | undefined
+  readonly registrant?: string | undefined
+}
+
 export type SlotRegistryService = {
   inject(key: string, callback: () => Dispose | Iterable<Dispose>): Dispose
   register(options: SlotRegisterOptions, component: unknown): Dispose
+  entriesOfSlot?(key: string): readonly SlotStoredEntry[]
+  subscribe?(key: string, fn: () => void): Dispose
 }
 
 export type SessionsClientService = {
@@ -96,11 +108,57 @@ export type InputTriggersClientService = {
   sessionOf(actx: unknown): { readonly menu: ObservableSnapshot<TriggerMenuState> } | undefined
 }
 
+export type PluginFiberPhase = 'pending' | 'loading' | 'active' | 'failed' | 'unloading' | null
+
+export type PluginInventoryEntry = {
+  readonly entryId: string
+  readonly moduleName: string
+  readonly enabled: boolean
+  readonly fiberPhase: PluginFiberPhase
+}
+
+export type PluginInventorySnapshot = {
+  readonly managementAvailable?: boolean
+  readonly entries: readonly PluginInventoryEntry[]
+}
+
+export type PluginInventoryRemoteResponse =
+  | { readonly ok: true; readonly value: PluginInventorySnapshot }
+  | { readonly ok: false }
+  | PluginInventorySnapshot
+
+export type RemoteClientService = {
+  readonly pluginInventory?: {
+    list(): Promise<PluginInventoryRemoteResponse>
+  }
+}
+
+export type HostShortcutModifier = 'primary' | 'control' | 'alt' | 'shift' | 'meta'
+
+export type HostShortcutBinding = {
+  readonly code: string
+  readonly modifiers: readonly HostShortcutModifier[]
+}
+
+export type HostShortcutDescribeResult = {
+  readonly binding: unknown
+  readonly keys?: readonly string[]
+  readonly issue: string | null
+  readonly conflicts: readonly string[]
+}
+
+export type ShortcutsClientService = {
+  describeBinding?(binding: HostShortcutBinding | null): HostShortcutDescribeResult
+}
+
 export type ClientContext = {
   inject(services: string[], setup: (scope: ClientContext) => void): unknown
   effect(setup: () => Dispose, label?: string): unknown
+  get?(name: string): unknown
   slots?: SlotRegistryService
   locale?: LocaleService
   sessions?: SessionsClientService
   inputTriggers?: InputTriggersClientService
+  remote?: RemoteClientService
+  shortcuts?: ShortcutsClientService
 }

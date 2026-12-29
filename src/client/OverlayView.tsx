@@ -1,4 +1,5 @@
-// Phase 1 conversation.input.overlay component: empty-box next-message ghost mirror,
+// Phase 1 & Phase 2 conversation.input.overlay component:
+// Mode A empty-box next-message mirror, Mode B multi-line draft text-indent mirror + Safe Hide,
 // Lexical root replacement observer, 5-layer IME & trigger-menu yield, and route notice bar.
 import React from './react.ts'
 import type { NextCueClientApi } from './api.ts'
@@ -8,6 +9,12 @@ import type {
   OverlayStandardProps,
   TriggerMenuState,
 } from './dsh.ts'
+import {
+  isCaretCollapsedAtEditorEnd,
+  measureDraftGhostGeometry,
+  measureEmptyGhostGeometry,
+  type GhostGeometry,
+} from './geometry.ts'
 import { createFallbackTranslator } from './i18n.ts'
 import {
   detectPlatform,
@@ -21,24 +28,7 @@ export type OverlayInjectedProps = OverlayStandardProps & {
   readonly triggerMenu: ObservableSnapshot<TriggerMenuState> | null
 }
 
-type GhostGeometry = {
-  readonly clipTop: number
-  readonly clipLeft: number
-  readonly clipWidth: number
-  readonly clipHeight: number
-  readonly textTop: number
-  readonly textLeft: number
-  readonly textWidth: number
-  readonly fontFamily: string
-  readonly fontSize: string
-  readonly fontWeight: string
-  readonly lineHeight: string
-  readonly letterSpacing: string
-  readonly wordSpacing: string
-  readonly tabSize: string
-  readonly direction: 'ltr' | 'rtl'
-  readonly textAlign: string
-}
+const EMPTY_OCCURRENCES: readonly unknown[] = []
 
 function isTriggerMenuOpenOrUnknown(
   menu: ObservableSnapshot<TriggerMenuState> | null,
@@ -69,6 +59,12 @@ function isSelectionCollapsedInside(el: HTMLElement | null): boolean {
   return sel.anchorNode === el || el.contains(sel.anchorNode)
 }
 
+function isSelectionAtEndOfEditor(el: HTMLElement | null): boolean {
+  if (!el || !el.isConnected) return false
+  const sel = el.ownerDocument?.defaultView?.getSelection() ?? null
+  return isCaretCollapsedAtEditorEnd(el, sel)
+}
+
 function isEditorActuallyEditable(el: HTMLElement | null): boolean {
   if (!el || !el.isConnected) return false
   if (el.getAttribute('aria-disabled') === 'true') return false
@@ -76,67 +72,15 @@ function isEditorActuallyEditable(el: HTMLElement | null): boolean {
   return el.isContentEditable || el.getAttribute('contenteditable') === 'true'
 }
 
-function parsePx(value: string): number {
-  const n = Number.parseFloat(value)
-  return Number.isFinite(n) ? n : 0
-}
-
-function measureEmptyGhostGeometry(
+function measureGhostForState(
+  draft: string,
   overlayEl: HTMLElement | null,
   editorEl: HTMLElement | null,
   scrollEl: HTMLElement | null,
 ): GhostGeometry | null {
-  if (!overlayEl || !editorEl || !scrollEl) return null
-  if (!overlayEl.isConnected || !editorEl.isConnected || !scrollEl.isConnected) return null
-  if (editorEl.clientWidth <= 0 || editorEl.clientHeight <= 0 || scrollEl.clientWidth <= 0 || scrollEl.clientHeight <= 0) {
-    return null
-  }
-
-  const overlayRect = overlayEl.getBoundingClientRect()
-  const scrollRect = scrollEl.getBoundingClientRect()
-  const editorRect = editorEl.getBoundingClientRect()
-
-  if (scrollRect.width <= 0 || scrollRect.height <= 0 || editorRect.width <= 0 || editorRect.height <= 0) {
-    return null
-  }
-
-  const win = overlayEl.ownerDocument?.defaultView
-  if (!win) return null
-
-  const editorStyle = win.getComputedStyle(editorEl)
-  const padTop = parsePx(editorStyle.paddingTop)
-  const padLeft = parsePx(editorStyle.paddingLeft)
-  const padRight = parsePx(editorStyle.paddingRight)
-
-  // Prefer the first paragraph block inside Lexical's empty contentEditable; fall back to editor content box origin.
-  const firstBlock = editorEl.querySelector('p, div') as HTMLElement | null
-  const firstRect = firstBlock && firstBlock.isConnected ? firstBlock.getBoundingClientRect() : null
-  const useBlock = firstRect !== null && firstRect.width > 0 && firstRect.height > 0
-  const originTop = useBlock ? firstRect.top : editorRect.top + padTop
-  const originLeft = useBlock ? firstRect.left : editorRect.left + padLeft
-  const typoStyle = useBlock && firstBlock ? win.getComputedStyle(firstBlock) : editorStyle
-
-  const textWidth = Math.max(0, editorEl.clientWidth - padLeft - padRight)
-  if (textWidth <= 0) return null
-
-  return {
-    clipTop: scrollRect.top - overlayRect.top,
-    clipLeft: scrollRect.left - overlayRect.left,
-    clipWidth: scrollRect.width,
-    clipHeight: scrollRect.height,
-    textTop: originTop - scrollRect.top,
-    textLeft: originLeft - scrollRect.left,
-    textWidth,
-    fontFamily: typoStyle.fontFamily || editorStyle.fontFamily,
-    fontSize: typoStyle.fontSize || editorStyle.fontSize,
-    fontWeight: typoStyle.fontWeight || editorStyle.fontWeight,
-    lineHeight: typoStyle.lineHeight || editorStyle.lineHeight,
-    letterSpacing: typoStyle.letterSpacing || editorStyle.letterSpacing,
-    wordSpacing: typoStyle.wordSpacing || editorStyle.wordSpacing,
-    tabSize: typoStyle.tabSize || editorStyle.tabSize || '4',
-    direction: (typoStyle.direction === 'rtl' ? 'rtl' : 'ltr'),
-    textAlign: typoStyle.textAlign || editorStyle.textAlign || 'start',
-  }
+  return draft === ''
+    ? measureEmptyGhostGeometry(overlayEl, editorEl, scrollEl)
+    : measureDraftGhostGeometry(overlayEl, editorEl, scrollEl)
 }
 
 export function createOverlayView(
@@ -153,6 +97,8 @@ export function createOverlayView(
     const draftRev = useInput(i => i?.draftRev ?? 0)
     const phase = useInput(i => i?.phase ?? 'plain')
     const hasClaim = useInput(i => i?.claim != null)
+    const occurrences = useInput(i => i?.occurrences ?? EMPTY_OCCURRENCES)
+    const occurrencesCount = occurrences.length
 
     const overlayRef = React.useRef<HTMLDivElement | null>(null)
     const cardRef = React.useRef<HTMLElement | null>(null)
@@ -168,6 +114,7 @@ export function createOverlayView(
       draftRev,
       phase,
       hasClaim,
+      occurrencesCount,
       inputActions,
       triggerMenu,
     })
@@ -178,6 +125,7 @@ export function createOverlayView(
       draftRev,
       phase,
       hasClaim,
+      occurrencesCount,
       inputActions,
       triggerMenu,
     }
@@ -204,9 +152,12 @@ export function createOverlayView(
           draftRev: cur.draftRev,
           phase: cur.phase,
           hasClaim: cur.hasClaim,
+          occurrencesCount: cur.occurrencesCount,
+          locale: 'zh-CN',
           isEditorEditable: () => isEditorActuallyEditable(editor),
           isEditorFocused: () => isElementFocused(editor),
           isSelectionCollapsedInEditor: () => isSelectionCollapsedInside(editor),
+          isSelectionAtEditorEnd: () => isSelectionAtEndOfEditor(editor),
           isSameEditor: captured => captured !== null && editor !== null && captured === editor && editor.isConnected,
           getEditorIdentity: () => (editor && editor.isConnected ? editor : null),
           isImeActive: () => imeActive,
@@ -281,10 +232,11 @@ export function createOverlayView(
       controller.handleRunningChange(running)
     }, [controller, running])
 
-    // Invalidate immediately on draft, draftRev, phase, or claim changes.
-    React.useEffect(() => {
+    // Process draft / draftRev / phase / claim / occurrences synchronously before paint
+    // so partial acceptance pendingSelfInsert rebinds on the same frame without flicker.
+    React.useLayoutEffect(() => {
       controller.handleDraftOrPhaseChange()
-    }, [controller, draft, draftRev, phase, hasClaim])
+    }, [controller, draft, draftRev, phase, hasClaim, occurrencesCount])
 
     // Card-scoped DOM discovery, Lexical root replacement MutationObserver,
     // capture-phase keydown, IME/blur/input/selectionchange listeners, and rAF geometry sync.
@@ -307,24 +259,35 @@ export function createOverlayView(
       let boundScroll: HTMLElement | null = null
       let resizeObserver: ResizeObserver | null = null
       let rafId = 0
+      let pendingExpireRaf = 0
 
       const scheduleMeasure = () => {
         if (rafId) return
         rafId = requestAnimationFrame(() => {
           rafId = 0
           const activePreview = controller.getActivePreview()
-          if (!activePreview || latestPropsRef.current.draft !== '') {
+          const cur = latestPropsRef.current
+          if (!activePreview || cur.occurrencesCount > 0) {
             setGeometry(null)
             return
           }
-          setGeometry(measureEmptyGhostGeometry(overlayRef.current, boundEditor, boundScroll))
+          setGeometry(measureGhostForState(cur.draft, overlayRef.current, boundEditor, boundScroll))
+        })
+      }
+
+      const schedulePendingSelfInsertExpiry = () => {
+        if (pendingExpireRaf) cancelAnimationFrame(pendingExpireRaf)
+        pendingExpireRaf = requestAnimationFrame(() => {
+          pendingExpireRaf = 0
+          controller.expirePendingSelfInsert()
         })
       }
 
       const onKeyDownCapture = (event: KeyboardEvent) => {
         const cur = latestPropsRef.current
         const settings = store.getSnapshot().settings
-        const enabled = Boolean(settings?.config.line.enabled && settings.config.line.nextMessage)
+        const cfg = settings?.config
+        const enabled = Boolean(cfg?.line.enabled && cfg.privacy.permissions.sessionContext)
         const activePreview = controller.getActivePreview()
         const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
         const decision = evaluateOverlayKeydown({
@@ -334,20 +297,23 @@ export function createOverlayView(
           isFocused: isElementFocused(boundEditor),
           sessionRunning: cur.running,
           draft: cur.draft,
-          hasPreview: activePreview !== null,
+          hasPreview: activePreview !== null && cur.occurrencesCount === 0,
           candidateCount: activePreview?.preview.candidates.length ?? 0,
           menuOpenOrUnknown: isTriggerMenuOpenOrUnknown(cur.triggerMenu),
           hasTriggerMenuDom: cardEl.querySelector('[data-trigger-menu]') !== null,
           imeState: imeRef.current,
           editorEl: boundEditor,
           platform: platformRef.current,
-          shortcuts: settings?.config.local.shortcuts[platformRef.current],
+          shortcuts: cfg?.local.shortcuts[platformRef.current],
+          allowManualEmpty: Boolean(cfg?.line.nextMessage),
+          allowManualDraft: Boolean(
+            cfg?.line.draftContinuation && cfg.privacy.permissions.draft && cur.occurrencesCount === 0,
+          ),
           now,
           event,
         })
 
         if (decision.kind === 'yield') {
-          // Pressing Escape while status notice is visible (and session is not running) clears notice without blocking Escape.
           if (!cur.running && event.key === 'Escape') {
             controller.dismissStatusNotice()
           }
@@ -358,7 +324,13 @@ export function createOverlayView(
         event.stopPropagation()
 
         if (decision.action === 'accept') {
-          controller.acceptFull()
+          if (controller.acceptFull() && controller.hasPendingSelfInsert()) {
+            schedulePendingSelfInsertExpiry()
+          }
+        } else if (decision.action === 'partial') {
+          if (controller.acceptPartial() && controller.hasPendingSelfInsert()) {
+            schedulePendingSelfInsertExpiry()
+          }
         } else if (decision.action === 'dismiss') {
           controller.dismissPreview()
         } else if (decision.action === 'next') {
@@ -507,6 +479,7 @@ export function createOverlayView(
       return () => {
         fontsCanceled = true
         if (rafId) cancelAnimationFrame(rafId)
+        if (pendingExpireRaf) cancelAnimationFrame(pendingExpireRaf)
         cardObserver.disconnect()
         themeObserver.disconnect()
         vv?.removeEventListener('resize', onViewportResize)
@@ -515,7 +488,7 @@ export function createOverlayView(
       }
     }, [controller, configEnabled, sessionId])
 
-    // Re-measure whenever active preview appears/changes.
+    // Compute visible preview state.
     const activePreview =
       ctrlSnap.prediction.state === 'Streaming' || ctrlSnap.prediction.state === 'Ready'
         ? ctrlSnap.prediction.preview
@@ -523,25 +496,26 @@ export function createOverlayView(
     const selectedCandidate = activePreview
       ? activePreview.candidates.find(c => c.index === activePreview.selectedIndex) ?? null
       : null
+    const remainingText =
+      activePreview && selectedCandidate ? selectedCandidate.text.slice(activePreview.consumed) : ''
     const canShowGhost =
       configEnabled &&
       phase === 'plain' &&
       !hasClaim &&
-      draft === '' &&
+      occurrencesCount === 0 &&
       !running &&
       !menuActive &&
-      selectedCandidate !== null
+      remainingText.length > 0
 
-    React.useEffect(() => {
+    // Measure synchronously before paint so Mode B partial rebind renders on the same frame with zero flicker.
+    React.useLayoutEffect(() => {
       if (!canShowGhost) {
         setGeometry(null)
         return
       }
-      const id = requestAnimationFrame(() => {
-        setGeometry(measureEmptyGhostGeometry(overlayRef.current, editorRef.current, scrollRef.current))
-      })
-      return () => cancelAnimationFrame(id)
-    }, [canShowGhost, selectedCandidate?.text, activePreview?.candidates.length])
+      const nextGeom = measureGhostForState(draft, overlayRef.current, editorRef.current, scrollRef.current)
+      setGeometry(nextGeom)
+    }, [canShowGhost, draft, draftRev, remainingText, activePreview?.candidates.length])
 
     const notice = ctrlSnap.statusNotice
     const selectedPos =
@@ -564,12 +538,16 @@ export function createOverlayView(
           >
             <div
               className="nextcue-ghost-text"
-              data-nextcue-empty-ghost="true"
+              data-nextcue-empty-ghost={geometry.mode === 'empty' ? 'true' : undefined}
+              data-nextcue-draft-ghost={geometry.mode === 'draft' ? 'true' : undefined}
               aria-hidden="true"
               style={{
                 top: `${geometry.textTop}px`,
                 left: `${geometry.textLeft}px`,
                 width: `${geometry.textWidth}px`,
+                maxHeight: `${geometry.textMaxHeight}px`,
+                overflow: 'hidden',
+                textIndent: geometry.mode === 'draft' ? `${geometry.textIndent}px` : undefined,
                 fontFamily: geometry.fontFamily,
                 fontSize: geometry.fontSize,
                 fontWeight: geometry.fontWeight,
@@ -581,12 +559,12 @@ export function createOverlayView(
                 textAlign: geometry.textAlign as React.CSSProperties['textAlign'],
               }}
             >
-              {selectedCandidate.text.slice(activePreview.consumed)}
+              {remainingText}
             </div>
           </div>
         )}
 
-        {canShowGhost && activePreview && activePreview.candidates.length > 1 && (
+        {canShowGhost && geometry && activePreview && activePreview.candidates.length > 1 && (
           <div className="nextcue-multi-badge" aria-hidden="true">
             {t('overlay.hint.multi', {
               current: selectedPos || 1,

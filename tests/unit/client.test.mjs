@@ -2,13 +2,36 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { buildNextMessagePredictPayload, createClientApi } from '../../src/client/api.ts'
+import {
+  buildDraftContinuationPredictPayload,
+  buildNextMessagePredictPayload,
+  createClientApi,
+} from '../../src/client/api.ts'
+import {
+  evaluatePluginConflicts,
+  OVERLAY_SLOT_NAME,
+  PluginConflictMonitor,
+  readPluginInventoryReadOnly,
+} from '../../src/client/conflicts.ts'
+import {
+  isCaretCollapsedAtEditorEnd,
+  measureDraftGhostGeometry,
+} from '../../src/client/geometry.ts'
 import { isApiFailure, isPredictionFrame } from '../../src/client/guards.ts'
-import { evaluateOverlayKeydown, IME_POST_COMPOSITION_GUARD_MS, isImeComposing } from '../../src/client/keymap.ts'
+import {
+  buildShortcutFromKeyEvent,
+  evaluateOverlayKeydown,
+  IME_POST_COMPOSITION_GUARD_MS,
+  isImeComposing,
+  validateShortcutBinding,
+} from '../../src/client/keymap.ts'
 import { consumePredictionStream } from '../../src/client/ndjson.ts'
-import { NextMessageOverlayController } from '../../src/client/overlay-controller.ts'
+import {
+  NextMessageOverlayController,
+  normalizeDraftForComparison,
+} from '../../src/client/overlay-controller.ts'
 import { NextCueClientStore } from '../../src/client/store.ts'
-import { DEFAULT_CONFIG, PATHS } from '../../src/shared/constants.ts'
+import { DEFAULT_CONFIG, DEFAULT_SHORTCUTS, PATHS } from '../../src/shared/constants.ts'
 import { delta, fixture, forever, headers, mainModel, ok, provider, request, stop, suggestion } from './fixture.mjs'
 
 const baseKey = {
@@ -580,12 +603,17 @@ test('built dist/client.js mounts locale, settings.section, and overlay slots an
   const effects = []
   const localeRegs = []
   const slotRegs = []
+  const slotSubs = []
   const mockCtx = {
     effect(setup) {
       effects.push(setup())
     },
     inject(_services, cb) {
       cb(mockCtx)
+    },
+    get(serviceName) {
+      if (serviceName === 'remote') return { pluginInventory: { list: async () => ({ ok: true, value: { entries: [] } }) } }
+      return undefined
     },
     locale: {
       register(ns, dicts) {
@@ -607,6 +635,14 @@ test('built dist/client.js mounts locale, settings.section, and overlay slots an
           if (idx >= 0) slotRegs.splice(idx, 1)
         }
       },
+      entriesOfSlot: () => [],
+      subscribe(slotName, fn) {
+        slotSubs.push({ slotName, fn })
+        return () => {
+          const idx = slotSubs.findIndex(s => s.fn === fn)
+          if (idx >= 0) slotSubs.splice(idx, 1)
+        }
+      },
     },
     sessions: { scope: () => ({}) },
     inputTriggers: { sessionOf: () => ({ menu: { getSnapshot: () => ({ open: false, hit: null, groups: [] }), subscribe: () => () => {} } }) },
@@ -618,8 +654,880 @@ test('built dist/client.js mounts locale, settings.section, and overlay slots an
     slotRegs.map(s => `${s.name}:${s.id}`).sort(),
     ['conversation.input.overlay:nextcue-overlay', 'settings.section:nextcue'],
   )
+  assert.equal(slotSubs.length, 1)
+  assert.equal(slotSubs[0].slotName, OVERLAY_SLOT_NAME)
 
   while (effects.length) effects.pop()()
   assert.equal(localeRegs.length, 0)
   assert.equal(slotRegs.length, 0)
+  assert.equal(slotSubs.length, 0)
+})
+
+test('Phase 2 draft continuation: 800ms debounce, >=3 grapheme threshold, whitespace-only ignore, raw trailing spaces, manual bypass, reference-chip yield, and latest_completed abort on blur', async t => {
+  const f = await fixture(t, { enabled: true })
+  await f.enableDraft({ nextMessage: true })
+
+  const calls = []
+  let holdNextTurn = null
+  const baseFetch = connectHostFetch(f)
+  const api = createClientApi(async (path, init) => {
+    calls.push({ path, body: JSON.parse(String(init.body)), signal: init.signal })
+    if (holdNextTurn && path === PATHS.turn) {
+      const gate = holdNextTurn
+      holdNextTurn = null
+      await gate.promise
+    }
+    return baseFetch(path, init)
+  })
+  const store = new NextCueClientStore(api)
+  t.after(() => store.dispose())
+  await store.refreshSettings(true)
+
+  const editorToken = { id: 'editor-draft' }
+  const envState = {
+    sessionId: f.session.id,
+    running: false,
+    draft: '',
+    draftRev: 1,
+    phase: 'plain',
+    hasClaim: false,
+    occurrencesCount: 0,
+    focused: true,
+    collapsed: true,
+    atEnd: true,
+    editor: editorToken,
+    span: { start: 0, end: 0, draftRev: 1 },
+  }
+
+  const controller = new NextMessageOverlayController(api, store, () => ({
+    sessionId: envState.sessionId,
+    running: envState.running,
+    draft: envState.draft,
+    draftRev: envState.draftRev,
+    phase: envState.phase,
+    hasClaim: envState.hasClaim,
+    occurrencesCount: envState.occurrencesCount,
+    isEditorEditable: () => true,
+    isEditorFocused: () => envState.focused,
+    isSelectionCollapsedInEditor: () => envState.collapsed,
+    isSelectionAtEditorEnd: () => envState.atEnd,
+    isSameEditor: captured => captured === envState.editor,
+    getEditorIdentity: () => envState.editor,
+    isImeActive: () => false,
+    isMenuOpenOrUnknown: () => false,
+    inputActions: {
+      captureInsertion: () => ({ ...envState.span }),
+      insertText: () => true,
+    },
+  }), 'view-draft')
+  t.after(() => controller.dispose())
+
+  // Payload builder preserves trailing space and never leaks TurnAnchor.phase.
+  const draftPayload = buildDraftContinuationPredictPayload(baseKey, 'pause', 'check the ')
+  assert.equal('phase' in draftPayload, false)
+  assert.equal(draftPayload.mode, 'draft_continuation')
+  assert.equal(draftPayload.draft, 'check the ')
+  assert.equal(normalizeDraftForComparison('  帮我检查   '), '帮我检查')
+  assert.equal(normalizeDraftForComparison('帮我检查\n'), '帮我检查')
+
+  // Verify triggerManual(latest_completed) aborts its /turn controller immediately on blur.
+  f.start(1)
+  f.end(1)
+  const turnGate = Promise.withResolvers()
+  holdNextTurn = turnGate
+  const manualPending = controller.triggerManual()
+  await new Promise(r => setTimeout(r, 10))
+  const turnCall = calls.findLast(c => c.path === PATHS.turn && c.body.phase === 'latest_completed')
+  assert.ok(turnCall)
+  assert.equal(turnCall.signal.aborted, false)
+  controller.handleBlur()
+  assert.equal(turnCall.signal.aborted, true)
+  turnGate.resolve()
+  await manualPending
+
+  // Enable mocked timers for deterministic 800ms debounce checks.
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const flushAsync = async () => {
+    for (let i = 0; i < 8; i++) await Promise.resolve()
+  }
+
+  // < 3 effective graphemes (including whitespace & combining mark) MUST NOT debounce.
+  envState.draft = '  帮我  '
+  envState.draftRev = 2
+  envState.span = { start: 6, end: 6, draftRev: 2 }
+  controller.handleDraftOrPhaseChange()
+  assert.equal(controller.getSnapshot().prediction.state, 'Idle')
+  t.mock.timers.tick(900)
+  await flushAsync()
+  assert.equal(f.state.calls.length, 0)
+
+  // >= 3 effective graphemes triggers 800ms debounce and sends RAW draft with trailing space intact.
+  f.state.stream = async function *() {
+    yield delta('{"c":" login flow "}\n')
+    yield stop
+  }
+  envState.draft = 'check the '
+  envState.draftRev = 3
+  envState.span = { start: 10, end: 10, draftRev: 3 }
+  controller.handleDraftOrPhaseChange()
+  assert.equal(controller.getSnapshot().prediction.state, 'Debouncing')
+  t.mock.timers.tick(799)
+  await flushAsync()
+  assert.equal(f.state.calls.length, 0)
+
+  t.mock.timers.tick(1)
+  await new Promise((resolve, reject) => {
+    const check = () => {
+      if (controller.getSnapshot().prediction.state === 'Ready') {
+        unsubReady()
+        resolve()
+      }
+    }
+    const unsubReady = controller.subscribe(check)
+    check()
+    setImmediate(() => {
+      check()
+      if (controller.getSnapshot().prediction.state !== 'Ready') {
+        setImmediate(() => {
+          check()
+          if (controller.getSnapshot().prediction.state !== 'Ready') {
+            unsubReady()
+            reject(new Error(`expected Ready, got ${controller.getSnapshot().prediction.state}`))
+          }
+        })
+      }
+    })
+  })
+  assert.equal(controller.getSnapshot().prediction.state, 'Ready')
+  const draftPredictCall = calls.findLast(c => c.path === PATHS.predict)
+  assert.equal(draftPredictCall.body.mode, 'draft_continuation')
+  assert.equal(draftPredictCall.body.trigger, 'pause')
+  assert.equal(draftPredictCall.body.draft, 'check the ')
+  assert.equal('phase' in draftPredictCall.body, false)
+  // Host trims the overlapping space shared with 'check the ', while Client preserves remaining boundary spaces verbatim.
+  assert.equal(controller.getSnapshot().prediction.preview.candidates[0].text, 'login flow ')
+
+  // Pure whitespace change invalidates old preview and does NOT schedule a new debounce!
+  const callsBeforeWs = f.state.calls.length
+  envState.draft = 'check the   \n'
+  envState.draftRev = 4
+  envState.span = { start: 13, end: 13, draftRev: 4 }
+  controller.handleDraftOrPhaseChange()
+  assert.equal(controller.getSnapshot().prediction.state, 'Idle')
+  t.mock.timers.tick(1000)
+  await flushAsync()
+  assert.equal(f.state.calls.length, callsBeforeWs)
+
+  // Inline @ reference chip (occurrencesCount > 0) safely yields: no debounce and no manual request!
+  envState.draft = '帮我检查这个文件'
+  envState.draftRev = 5
+  envState.occurrencesCount = 1
+  envState.span = { start: 8, end: 8, draftRev: 5 }
+  controller.handleDraftOrPhaseChange()
+  assert.equal(controller.getSnapshot().prediction.state, 'Idle')
+  t.mock.timers.tick(1000)
+  await flushAsync()
+  await controller.triggerManual()
+  assert.equal(f.state.calls.length, callsBeforeWs)
+
+  // Manual trigger on 1-grapheme draft bypasses debounce & 3-grapheme threshold when occurrencesCount === 0.
+  f.state.stream = async function *() {
+    yield delta('{"c":" 看日志 "}\n')
+    yield stop
+  }
+  envState.occurrencesCount = 0
+  envState.draft = '查'
+  envState.draftRev = 6
+  envState.span = { start: 1, end: 1, draftRev: 6 }
+  controller.handleDraftOrPhaseChange()
+  assert.equal(controller.getSnapshot().prediction.state, 'Idle')
+  await controller.triggerManual()
+  assert.equal(controller.getSnapshot().prediction.state, 'Ready')
+  assert.equal(calls.findLast(c => c.path === PATHS.predict).body.trigger, 'manual')
+  assert.equal(calls.findLast(c => c.path === PATHS.predict).body.draft, '查')
+  // Both leading and trailing spaces in non-overlapping candidate are preserved verbatim.
+  assert.equal(controller.getSnapshot().prediction.preview.candidates[0].text, ' 看日志 ')
+
+  // Revoking privacy.permissions.draft blocks both auto and manual draft continuation silently.
+  const callsBeforeRevoke = f.state.calls.length
+  await store.writeSection('privacy', {
+    ...store.getSnapshot().settings.config.privacy,
+    permissions: { ...store.getSnapshot().settings.config.privacy.permissions, draft: false },
+  })
+  envState.draft = '帮我检查这段代码'
+  envState.draftRev = 7
+  envState.span = { start: 8, end: 8, draftRev: 7 }
+  controller.handleDraftOrPhaseChange()
+  assert.equal(controller.getSnapshot().prediction.state, 'Idle')
+  t.mock.timers.tick(1000)
+  await flushAsync()
+  await controller.triggerManual()
+  assert.equal(f.state.calls.length, callsBeforeRevoke)
+})
+
+test('Mode B 3-tier read-only caret measurement, surrogate pairs, empty lines, end-of-editor guard, and Safe Hide thresholds', () => {
+  function makeStyle(overrides = {}) {
+    return {
+      paddingTop: '8px',
+      paddingLeft: '12px',
+      paddingRight: '12px',
+      fontFamily: 'Inter, sans-serif',
+      fontSize: '14px',
+      fontWeight: '400',
+      lineHeight: '22px',
+      letterSpacing: '0px',
+      wordSpacing: '0px',
+      tabSize: '4',
+      direction: 'ltr',
+      textAlign: 'start',
+      ...overrides,
+    }
+  }
+
+  function makeMockDom({
+    text = '你好🚀',
+    anchorOffset = text.length,
+    anchorIsBlock = false,
+    extraBlockAfter = false,
+    trailingBrs = 0,
+    tier1Rects = [],
+    tier2Rects = [{ left: 150, right: 168, top: 120, bottom: 140, width: 18, height: 20 }],
+    blockRect = { left: 112, right: 488, top: 120, bottom: 142, width: 376, height: 22 },
+    scrollRect = { left: 100, right: 500, top: 100, bottom: 260, width: 400, height: 160 },
+    editorRect = { left: 100, right: 500, top: 112, bottom: 180, width: 400, height: 68 },
+    overlayRect = { left: 100, right: 500, top: 100, bottom: 100, width: 400, height: 0 },
+    styleOverrides = {},
+  } = {}) {
+    const measuredRanges = []
+    const textNode = {
+      nodeType: 3,
+      nodeName: '#text',
+      data: text,
+      parentNode: null,
+      nextSibling: null,
+      childNodes: [],
+    }
+    const brNodes = Array.from({ length: trailingBrs }, () => ({
+      nodeType: 1,
+      tagName: 'BR',
+      nodeName: 'BR',
+      isConnected: true,
+      clientWidth: 0,
+      clientHeight: 22,
+      ownerDocument: null,
+      parentNode: null,
+      nextSibling: null,
+      childNodes: [],
+      contains: () => false,
+      getBoundingClientRect: () => ({ left: 112, right: 112, top: 142, bottom: 164, width: 0, height: 22 }),
+    }))
+    const pChildren = anchorIsBlock ? brNodes : [textNode, ...brNodes]
+    const pEl = {
+      nodeType: 1,
+      tagName: 'P',
+      nodeName: 'P',
+      isConnected: true,
+      clientWidth: 376,
+      clientHeight: 22,
+      ownerDocument: null,
+      parentNode: null,
+      nextSibling: null,
+      childNodes: pChildren,
+      contains: n => n === pEl || pChildren.includes(n),
+      getBoundingClientRect: () => blockRect,
+    }
+    pChildren.forEach((child, i) => {
+      child.parentNode = pEl
+      child.nextSibling = pChildren[i + 1] ?? null
+    })
+
+    const editorChildren = [pEl]
+    if (extraBlockAfter) {
+      const p2 = {
+        nodeType: 1,
+        tagName: 'P',
+        nodeName: 'P',
+        isConnected: true,
+        clientWidth: 376,
+        clientHeight: 22,
+        ownerDocument: null,
+        parentNode: null,
+        nextSibling: null,
+        childNodes: [],
+        contains: n => n === p2,
+        getBoundingClientRect: () => ({ left: 112, right: 488, top: 142, bottom: 164, width: 376, height: 22 }),
+      }
+      pEl.nextSibling = p2
+      editorChildren.push(p2)
+    }
+
+    const selection = {
+      isCollapsed: true,
+      anchorNode: anchorIsBlock ? pEl : textNode,
+      anchorOffset,
+    }
+    const win = {
+      getSelection: () => selection,
+      getComputedStyle: el => makeStyle(el === pEl ? { paddingTop: '0px', paddingLeft: '0px', paddingRight: '0px', ...styleOverrides } : styleOverrides),
+    }
+    const doc = {
+      defaultView: win,
+      createRange() {
+        let startNode = null
+        let startOff = 0
+        let endNode = null
+        let endOff = 0
+        let collapsed = false
+        return {
+          setStart(n, o) { startNode = n; startOff = o },
+          setEnd(n, o) { endNode = n; endOff = o; collapsed = false },
+          collapse() { collapsed = true; endNode = startNode; endOff = startOff },
+          getClientRects() {
+            measuredRanges.push({ startNode, startOff, endNode, endOff, collapsed })
+            return collapsed ? tier1Rects : tier2Rects
+          },
+          toString() {
+            if (!anchorIsBlock && startNode === textNode && startOff < text.length) {
+              return text.slice(startOff)
+            }
+            return ''
+          },
+        }
+      },
+    }
+
+    const editorEl = {
+      nodeType: 1,
+      tagName: 'DIV',
+      nodeName: 'DIV',
+      isConnected: true,
+      clientWidth: 400,
+      clientHeight: 68,
+      ownerDocument: doc,
+      parentNode: null,
+      nextSibling: null,
+      childNodes: editorChildren,
+      contains: n => n === editorEl || editorChildren.some(c => c.contains(n)),
+      getBoundingClientRect: () => editorRect,
+    }
+    pEl.ownerDocument = doc
+    pEl.parentNode = editorEl
+    if (editorChildren[1]) {
+      editorChildren[1].ownerDocument = doc
+      editorChildren[1].parentNode = editorEl
+    }
+
+    const scrollEl = {
+      nodeType: 1,
+      tagName: 'DIV',
+      isConnected: true,
+      clientWidth: 400,
+      clientHeight: 160,
+      ownerDocument: doc,
+      parentNode: null,
+      nextSibling: null,
+      childNodes: [editorEl],
+      contains: n => n === scrollEl || editorEl.contains(n),
+      getBoundingClientRect: () => scrollRect,
+    }
+    const overlayEl = {
+      nodeType: 1,
+      tagName: 'DIV',
+      isConnected: true,
+      clientWidth: 400,
+      clientHeight: 0,
+      ownerDocument: doc,
+      parentNode: null,
+      nextSibling: null,
+      childNodes: [],
+      contains: () => false,
+      getBoundingClientRect: () => overlayRect,
+    }
+    return { overlayEl, editorEl, scrollEl, selection, measuredRanges }
+  }
+
+  // Tier 1: direct collapsedRange rect.
+  const t1 = makeMockDom({
+    tier1Rects: [{ left: 212, right: 212, top: 120, bottom: 142, width: 0, height: 22 }],
+  })
+  const g1 = measureDraftGhostGeometry(t1.overlayEl, t1.editorEl, t1.scrollEl)
+  assert.ok(g1)
+  assert.equal(g1.mode, 'draft')
+  assert.equal(g1.textIndent, 100) // caretX(212) - contentLeft(112)
+  assert.equal(g1.textWidth, 376)
+  // Whole-line maxHeight avoids slicing half-glyphs into bottom padding on single-line composers.
+  const singleLine = makeMockDom({
+    tier1Rects: [{ left: 212, right: 212, top: 106, bottom: 128, width: 0, height: 22 }],
+    scrollRect: { left: 100, right: 500, top: 100, bottom: 136, width: 400, height: 36 },
+    editorRect: { left: 100, right: 500, top: 100, bottom: 136, width: 400, height: 36 },
+    styleOverrides: { paddingBottom: '6px' },
+  })
+  const gSingle = measureDraftGhostGeometry(singleLine.overlayEl, singleLine.editorEl, singleLine.scrollEl)
+  assert.ok(gSingle)
+  assert.equal(gSingle.textMaxHeight, 22)
+
+  // Tier 2: empty collapsedRange falls back to surrogate-pair-safe last code point ('🚀' = 2 UTF-16 units!).
+  const t2 = makeMockDom({ text: '你好🚀', tier1Rects: [] })
+  const g2 = measureDraftGhostGeometry(t2.overlayEl, t2.editorEl, t2.scrollEl)
+  assert.ok(g2)
+  const charMeasurement = t2.measuredRanges.find(r => !r.collapsed)
+  assert.equal(charMeasurement.startOff, 2) // UTF-16 start of '🚀'
+  assert.equal(charMeasurement.endOff, 4)
+  assert.equal(g2.textIndent, 56) // rect.right(168) - contentLeft(112)
+
+  // Tier 3: empty paragraph <p><br></p> after Shift+Enter falls back to block/BR origin.
+  const t3 = makeMockDom({ anchorIsBlock: true, anchorOffset: 0, trailingBrs: 1, tier1Rects: [] })
+  const g3 = measureDraftGhostGeometry(t3.overlayEl, t3.editorEl, t3.scrollEl)
+  assert.ok(g3)
+  assert.equal(g3.textIndent, 0)
+  assert.equal(g3.textTop, 42) // brRect.top(142) - scrollRect.top(100)
+
+  // Non-end caret rejection: mid-text, extra trailing block, and double trailing <br><br>.
+  const mid = makeMockDom({ text: 'hello', anchorOffset: 2 })
+  assert.equal(isCaretCollapsedAtEditorEnd(mid.editorEl, mid.selection), false)
+  assert.equal(measureDraftGhostGeometry(mid.overlayEl, mid.editorEl, mid.scrollEl), null)
+
+  const extraP = makeMockDom({ extraBlockAfter: true })
+  assert.equal(isCaretCollapsedAtEditorEnd(extraP.editorEl, extraP.selection), false)
+
+  const doubleBr = makeMockDom({ trailingBrs: 2 })
+  assert.equal(isCaretCollapsedAtEditorEnd(doubleBr.editorEl, doubleBr.selection), false)
+
+  // Safe Hide thresholds: out of scroll viewport, invalid height, caret left of contentLeft.
+  const scrolledAbove = makeMockDom({
+    tier1Rects: [{ left: 150, right: 150, top: 90, bottom: 112, width: 0, height: 22 }], // < scrollRect.top(100) - 2
+  })
+  assert.equal(measureDraftGhostGeometry(scrolledAbove.overlayEl, scrolledAbove.editorEl, scrolledAbove.scrollEl), null)
+
+  const scrolledBelow = makeMockDom({
+    tier1Rects: [{ left: 150, right: 150, top: 245, bottom: 267, width: 0, height: 22 }], // bottom > 260 + 2
+  })
+  assert.equal(measureDraftGhostGeometry(scrolledBelow.overlayEl, scrolledBelow.editorEl, scrolledBelow.scrollEl), null)
+
+  const hugeCaret = makeMockDom({
+    tier1Rects: [{ left: 150, right: 150, top: 120, bottom: 180, width: 0, height: 60 }], // > 2.5 * 22
+  })
+  assert.equal(measureDraftGhostGeometry(hugeCaret.overlayEl, hugeCaret.editorEl, hugeCaret.scrollEl), null)
+
+  const tinyCaret = makeMockDom({
+    tier1Rects: [{ left: 150, right: 150, top: 120, bottom: 128, width: 0, height: 8 }], // < 0.5 * 22
+  })
+  assert.equal(measureDraftGhostGeometry(tinyCaret.overlayEl, tinyCaret.editorEl, tinyCaret.scrollEl), null)
+
+  const leftOfContent = makeMockDom({
+    tier1Rects: [{ left: 108, right: 108, top: 120, bottom: 142, width: 0, height: 22 }], // < contentLeft(112) - 1
+  })
+  assert.equal(measureDraftGhostGeometry(leftOfContent.overlayEl, leftOfContent.editorEl, leftOfContent.scrollEl), null)
+})
+
+test('Phase 2 partial acceptance: platform keymap, pendingSelfInsert seamless rebind, debounce swallow, wire index retention, and insertText failure abort', async t => {
+  const mkKey = (overrides = {}) => ({
+    key: 'ArrowRight',
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    isComposing: false,
+    defaultPrevented: false,
+    getModifierState: () => false,
+    ...overrides,
+  })
+  const baseEval = {
+    enabled: true,
+    phase: 'plain',
+    hasClaim: false,
+    isFocused: true,
+    sessionRunning: false,
+    draft: '帮我检查',
+    hasPreview: true,
+    candidateCount: 3,
+    menuOpenOrUnknown: false,
+    hasTriggerMenuDom: false,
+    imeState: { composing: false, lastCompositionEndAt: 0 },
+    editorEl: { hasAttribute: () => false },
+    platform: 'windows',
+    now: 1000,
+  }
+
+  // Platform partial shortcuts: Ctrl+ArrowRight on Windows/Linux, Alt+ArrowRight on macOS.
+  assert.deepEqual(evaluateOverlayKeydown({ ...baseEval, platform: 'windows', event: mkKey() }), { kind: 'action', action: 'partial' })
+  assert.deepEqual(evaluateOverlayKeydown({ ...baseEval, platform: 'linux', event: mkKey() }), { kind: 'action', action: 'partial' })
+  assert.deepEqual(evaluateOverlayKeydown({ ...baseEval, platform: 'macos', event: mkKey() }), { kind: 'yield' })
+  assert.deepEqual(
+    evaluateOverlayKeydown({ ...baseEval, platform: 'macos', event: mkKey({ ctrlKey: false, altKey: true }) }),
+    { kind: 'action', action: 'partial' },
+  )
+  // Empty preview yields partial shortcut completely.
+  assert.deepEqual(evaluateOverlayKeydown({ ...baseEval, hasPreview: false, event: mkKey() }), { kind: 'yield' })
+
+  // Real Host integration for partial acceptance + pendingSelfInsert seamless rebind.
+  const f = await fixture(t, { enabled: true })
+  await f.enableDraft()
+  const api = createClientApi(connectHostFetch(f))
+  const store = new NextCueClientStore(api)
+  t.after(() => store.dispose())
+  await store.refreshSettings(true)
+
+  const editorToken = { id: 'editor-partial' }
+  let allowInsert = true
+  let forbiddenCalled = false
+  const insertedChunks = []
+  const envState = {
+    sessionId: f.session.id,
+    running: false,
+    draft: '帮我检查',
+    draftRev: 10,
+    phase: 'plain',
+    hasClaim: false,
+    occurrencesCount: 0,
+    focused: true,
+    collapsed: true,
+    atEnd: true,
+    editor: editorToken,
+    span: { start: 4, end: 4, draftRev: 10 },
+  }
+
+  const controller = new NextMessageOverlayController(api, store, () => ({
+    sessionId: envState.sessionId,
+    running: envState.running,
+    draft: envState.draft,
+    draftRev: envState.draftRev,
+    phase: envState.phase,
+    hasClaim: envState.hasClaim,
+    occurrencesCount: envState.occurrencesCount,
+    locale: 'zh-CN',
+    isEditorEditable: () => true,
+    isEditorFocused: () => envState.focused,
+    isSelectionCollapsedInEditor: () => envState.collapsed,
+    isSelectionAtEditorEnd: () => envState.atEnd,
+    isSameEditor: captured => captured === envState.editor,
+    getEditorIdentity: () => envState.editor,
+    isImeActive: () => false,
+    isMenuOpenOrUnknown: () => false,
+    inputActions: {
+      captureInsertion: () => ({ ...envState.span }),
+      insertText(text, span) {
+        if (!allowInsert) return false
+        insertedChunks.push({ text, span })
+        return true
+      },
+      setDraft() { forbiddenCalled = true },
+      submit() { forbiddenCalled = true },
+    },
+  }), 'view-partial')
+  t.after(() => controller.dispose())
+
+  // Stream 2 candidates and stall before candidate 3 so we prove acceptPartial aborts the live stream!
+  const secondSeen = Promise.withResolvers()
+  f.state.stream = async function *() {
+    yield delta('{"c":"其他选项"}\n')
+    yield delta('{"c":"的代码质量和潜在问题，先输出完整报告。"}\n')
+    await forever
+  }
+  const unsub = controller.subscribe(() => {
+    const snap = controller.getSnapshot().prediction
+    if (snap.state === 'Streaming' && snap.preview.candidates.length === 2) secondSeen.resolve()
+  })
+  const pendingStream = controller.triggerManual()
+  await secondSeen.promise
+  unsub()
+
+  // Switch to candidate index 1 (wire index 1) before partial acceptance.
+  assert.equal(controller.cycleCandidate(1), true)
+  assert.equal(controller.getSnapshot().prediction.preview.selectedIndex, 1)
+  const upstreamSignal = f.state.calls.at(-1).signal
+  assert.equal(upstreamSignal.aborted, false)
+
+  // Step 1: acceptPartial synchronously aborts stream & inserts first Chinese semantic phrase.
+  assert.equal(controller.acceptPartial(), true)
+  assert.equal(upstreamSignal.aborted, true)
+  assert.equal(forbiddenCalled, false)
+  assert.equal(controller.hasPendingSelfInsert(), true)
+  assert.equal(insertedChunks.length, 1)
+  const firstChunk = insertedChunks[0].text
+  assert.equal(firstChunk, '的代码')
+  assert.deepEqual(insertedChunks[0].span, { start: 4, end: 4, draftRev: 10 })
+  await pendingStream
+
+  // Simulate selectionchange arriving BEFORE React flushes draftRev -> must NOT prematurely invalidate!
+  controller.handleSelectionChange()
+  assert.equal(controller.hasPendingSelfInsert(), true)
+
+  // Simulate React delivering self-insert draftRev=11 -> swallows debounce & rebinds single candidate preserving wire index 1!
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const callsBeforeSelfInsert = f.state.calls.length
+  envState.draft = '帮我检查' + firstChunk
+  envState.draftRev = 11
+  envState.span = { start: envState.draft.length, end: envState.draft.length, draftRev: 11 }
+  controller.handleDraftOrPhaseChange()
+
+  assert.equal(controller.hasPendingSelfInsert(), false)
+  const rebound = controller.getSnapshot().prediction
+  assert.equal(rebound.state, 'Ready')
+  assert.equal(rebound.preview.candidates.length, 1) // multi-candidate badge hides automatically
+  assert.equal(rebound.preview.selectedIndex, 1) // original wire index 1 preserved!
+  assert.equal(rebound.preview.consumed, firstChunk.length)
+  assert.equal(rebound.guard.draftRev, 11)
+  assert.deepEqual(rebound.guard.originalSpan, { start: 7, end: 7, draftRev: 11 })
+
+  // Debounce was swallowed -> advancing 1000ms fires ZERO duplicate requests!
+  t.mock.timers.tick(1000)
+  for (let i = 0; i < 6; i++) await Promise.resolve()
+  assert.equal(f.state.calls.length, callsBeforeSelfInsert)
+
+  // Continue partial acceptance to consume the full remainder cleanly back to Idle without re-debouncing.
+  let guardLoops = 0
+  while (controller.getSnapshot().prediction.state === 'Ready' && guardLoops < 20) {
+    guardLoops += 1
+    const prevCount = insertedChunks.length
+    assert.equal(controller.acceptPartial(), true)
+    const nextChunk = insertedChunks[prevCount].text
+    envState.draft += nextChunk
+    envState.draftRev += 1
+    envState.span = { start: envState.draft.length, end: envState.draft.length, draftRev: envState.draftRev }
+    controller.handleDraftOrPhaseChange()
+  }
+  assert.equal(envState.draft, '帮我检查的代码质量和潜在问题，先输出完整报告。')
+  assert.equal(controller.getSnapshot().prediction.state, 'Idle')
+  t.mock.timers.tick(1000)
+  for (let i = 0; i < 6; i++) await Promise.resolve()
+  assert.equal(f.state.calls.length, callsBeforeSelfInsert)
+
+  // insertText returning false immediately aborts to Idle and clears pendingSelfInsert.
+  f.state.stream = async function *() {
+    yield delta('{"c":"继续补充测试覆盖"}\n')
+    yield stop
+  }
+  await controller.triggerManual()
+  assert.equal(controller.getSnapshot().prediction.state, 'Ready')
+  allowInsert = false
+  assert.equal(controller.acceptPartial(), false)
+  assert.equal(controller.hasPendingSelfInsert(), false)
+  assert.equal(controller.getSnapshot().prediction.state, 'Idle')
+
+  // Divergent draft during pendingSelfInsert invalidates cleanly.
+  allowInsert = true
+  await controller.triggerManual()
+  assert.equal(controller.acceptPartial(), true)
+  assert.equal(controller.hasPendingSelfInsert(), true)
+  envState.draft = '用户同时打了别的字'
+  envState.draftRev += 1
+  envState.span = { start: envState.draft.length, end: envState.draft.length, draftRev: envState.draftRev }
+  controller.handleDraftOrPhaseChange()
+  assert.equal(controller.hasPendingSelfInsert(), false)
+  assert.notEqual(controller.getSnapshot().prediction.state, 'Ready')
+})
+
+test('Custom shortcut validation: blocks send/dangerous keys & self-conflicts, supports unbind, macOS advisory, and host describeBinding', async t => {
+  const winDefaults = DEFAULT_SHORTCUTS.windows
+  const macDefaults = DEFAULT_SHORTCUTS.macos
+
+  // Forbidden send keys, dangerous edit keys, AltGraph, single unmodified printable chars.
+  for (const [candidate, expectedError] of [
+    ['Enter', 'forbidden_enter'],
+    ['Shift+Enter', 'forbidden_enter'],
+    ['Ctrl+Enter', 'forbidden_enter'],
+    ['Meta+Enter', 'forbidden_enter'],
+    ['Backspace', 'forbidden_key'],
+    ['Delete', 'forbidden_key'],
+    ['Space', 'forbidden_key'],
+    ['AltGraph+Enter', 'altgraph_forbidden'],
+    ['a', 'needs_modifier'],
+    ['Shift+A', 'needs_modifier'],
+    ['Ctrl', 'modifier_only'],
+  ]) {
+    const res = validateShortcutBinding(candidate, {
+      platform: 'windows',
+      action: 'manual',
+      currentPlatformBindings: winDefaults,
+    })
+    assert.equal(res.ok, false, `expected ${candidate} to be rejected`)
+    assert.equal(res.error, expectedError, `mismatch for ${candidate}`)
+  }
+
+  // Same-platform self-conflict rejects and names conflicting action.
+  const selfConflict = validateShortcutBinding('Tab', {
+    platform: 'windows',
+    action: 'partial',
+    currentPlatformBindings: winDefaults,
+  })
+  assert.deepEqual(selfConflict, { ok: false, error: 'self_conflict', conflictAction: 'accept' })
+
+  // macOS Ctrl+ArrowRight succeeds with non-blocking macOS Space-switch advisory.
+  const macWarn = validateShortcutBinding('Ctrl+ArrowRight', {
+    platform: 'macos',
+    action: 'partial',
+    currentPlatformBindings: macDefaults,
+  })
+  assert.equal(macWarn.ok, true)
+  assert.equal(macWarn.binding, 'Ctrl+ArrowRight')
+  assert.equal(macWarn.advisory.macosSpaceSwitch, true)
+
+  // Optional host shortcuts.describeBinding surfaces advisory without blocking legal editor binding.
+  const describedCalls = []
+  const withHost = validateShortcutBinding('Alt+K', {
+    platform: 'windows',
+    action: 'manual',
+    currentPlatformBindings: winDefaults,
+    hostShortcuts: {
+      describeBinding(binding) {
+        describedCalls.push(binding)
+        return { binding, issue: 'unsupported-browser', conflicts: ['app.openCommand'] }
+      },
+    },
+  })
+  assert.equal(withHost.ok, true)
+  assert.equal(withHost.binding, 'Alt+K')
+  assert.deepEqual(describedCalls, [{ code: 'KeyK', modifiers: ['alt'] }])
+  assert.equal(withHost.advisory.hostIssue, 'unsupported-browser')
+  assert.deepEqual(withHost.advisory.hostConflicts, ['app.openCommand'])
+
+  // Event-to-shortcut builder handles AltGraph and normal combos safely.
+  assert.deepEqual(
+    buildShortcutFromKeyEvent({
+      key: 'k', code: 'KeyK', ctrlKey: false, altKey: true, shiftKey: false, metaKey: false,
+      getModifierState: () => false,
+    }),
+    { ok: true, binding: 'Alt+K' },
+  )
+  assert.deepEqual(
+    buildShortcutFromKeyEvent({
+      key: 'Enter', ctrlKey: true, altKey: true, shiftKey: false, metaKey: false,
+      getModifierState: k => k === 'AltGraph',
+    }),
+    { ok: false, error: 'altgraph_forbidden' },
+  )
+
+  // Real Host accepts validated custom shortcut, null unbind, and custom performance params.
+  const f = await fixture(t, { enabled: true })
+  const store = new NextCueClientStore(createClientApi(connectHostFetch(f)))
+  t.after(() => store.dispose())
+  await store.refreshSettings(true)
+  const local = structuredClone(store.getSnapshot().settings.config.local)
+  local.shortcuts.windows.manual = 'Alt+K'
+  local.shortcuts.windows.previous = null
+  local.custom = { inputTokens: 2400, outputTokens: 160, temperature: null, timeoutMs: 3500 }
+  const writeRes = await store.writeSection('local', local)
+  assert.equal(writeRes.ok, true)
+  assert.equal(writeRes.snapshot.config.local.shortcuts.windows.manual, 'Alt+K')
+  assert.equal(writeRes.snapshot.config.local.shortcuts.windows.previous, null)
+  assert.equal(writeRes.snapshot.config.local.custom.timeoutMs, 3500)
+})
+
+test('Read-only plugin conflict detection classifies all 4 honest states + none without probing third-party APIs', async () => {
+  const officialBuiltinSlots = [
+    { options: { id: 'nextcue-overlay' }, module: 'dsh-nextcue' },
+    { options: { id: 'slash-menu' }, module: '@deepseek-ai/dsh-client-ui-input-trigger' },
+    { options: { id: 'command-popup' }, module: '@deepseek-ai/dsh-client-ui-commands' },
+    { options: { id: 'feedback-dialog' }, module: '@deepseek-ai/dsh-client-ui-message-feedback' },
+    { options: { id: 'read-aloud-notice' }, module: '@deepseek-ai/dsh-client-ui-read-aloud' },
+    { options: { id: 'reference.session-drop' }, module: '@deepseek-ai/dsh-client-ui-reference' },
+  ]
+
+  // Clean environment (self + official DSH overlays + clean inventory) -> 'none'.
+  assert.deepEqual(
+    evaluatePluginConflicts({
+      inventoryStatus: 'ready',
+      inventoryEntries: [{ entryId: 'nextcue', moduleName: 'dsh-nextcue', enabled: true, fiberPhase: 'active' }],
+      slotEntries: officialBuiltinSlots,
+    }),
+    { kind: 'none', evidence: [] },
+  )
+
+  // State 1: active_coexistence (via inventory active OR competing slot entry).
+  const activeInv = evaluatePluginConflicts({
+    inventoryStatus: 'ready',
+    inventoryEntries: [{ entryId: 'composer-predictions', moduleName: 'dsh-composer-predictions', enabled: true, fiberPhase: 'active' }],
+    slotEntries: officialBuiltinSlots,
+  })
+  assert.equal(activeInv.kind, 'active_coexistence')
+  assert.equal(activeInv.evidence[0].source, 'inventory')
+
+  const activeSlot = evaluatePluginConflicts({
+    inventoryStatus: 'unavailable',
+    inventoryEntries: [],
+    slotEntries: [...officialBuiltinSlots, { options: { id: 'codex-ui-composer-prediction' }, module: '@michengai/dsh-codex-ui/composer' }],
+  })
+  assert.equal(activeSlot.kind, 'active_coexistence')
+  assert.equal(activeSlot.evidence[0].source, 'slot')
+
+  // State 2: installed_inactive (installed in inventory but disabled or not active).
+  const inactive = evaluatePluginConflicts({
+    inventoryStatus: 'ready',
+    inventoryEntries: [{ entryId: 'codex-ui-composer', moduleName: '@michengai/dsh-codex-ui/composer', enabled: false, fiberPhase: null }],
+    slotEntries: officialBuiltinSlots,
+  })
+  assert.equal(inactive.kind, 'installed_inactive')
+
+  // State 3: unknown_overlay (third-party overlay registered in conversation.input.overlay).
+  const unknownOverlay = evaluatePluginConflicts({
+    inventoryStatus: 'ready',
+    inventoryEntries: [],
+    slotEntries: [...officialBuiltinSlots, { options: { id: 'third-party-helper' }, module: 'dsh-some-other-plugin' }],
+  })
+  assert.equal(unknownOverlay.kind, 'unknown_overlay')
+  assert.equal(unknownOverlay.evidence[0].label, 'third-party-helper')
+
+  // State 4: unknown_status (inventory unavailable / unauthorized / loading).
+  assert.equal(
+    evaluatePluginConflicts({ inventoryStatus: 'unavailable', inventoryEntries: [], slotEntries: officialBuiltinSlots }).kind,
+    'unknown_status',
+  )
+  assert.equal(
+    evaluatePluginConflicts({ inventoryStatus: 'loading', inventoryEntries: [], slotEntries: officialBuiltinSlots }).kind,
+    'unknown_status',
+  )
+
+  // readPluginInventoryReadOnly handles { ok: true, value }, { ok: false }, missing service, and thrown errors safely.
+  assert.deepEqual(await readPluginInventoryReadOnly(undefined), { status: 'unavailable' })
+  assert.deepEqual(
+    await readPluginInventoryReadOnly({ pluginInventory: { list: async () => ({ ok: false }) } }),
+    { status: 'unavailable' },
+  )
+  assert.deepEqual(
+    await readPluginInventoryReadOnly({ pluginInventory: { list: async () => { throw new Error('denied') } } }),
+    { status: 'unavailable' },
+  )
+  // Guard against Cordis proxy getter throwing synchronously on uninjected remote:pluginInventory.
+  const throwingProxy = Object.defineProperty({}, 'pluginInventory', {
+    get() { throw new Error('cannot get property "remote:pluginInventory" without inject') },
+  })
+  assert.deepEqual(await readPluginInventoryReadOnly(throwingProxy), { status: 'unavailable' })
+  const okRead = await readPluginInventoryReadOnly({
+    pluginInventory: {
+      list: async () => ({
+        ok: true,
+        value: { entries: [{ entryId: 'p1', moduleName: 'dsh-composer-predictions', enabled: true, fiberPhase: 'active' }] },
+      }),
+    },
+  })
+  assert.equal(okRead.status, 'ready')
+  assert.equal(okRead.entries.length, 1)
+
+  // PluginConflictMonitor live slot subscription + dismiss + clean unsubscribe.
+  let slotListener = null
+  let currentSlots = [...officialBuiltinSlots]
+  const monitor = new PluginConflictMonitor(
+    () => ({ pluginInventory: { list: async () => ({ ok: true, value: { entries: [] } }) } }),
+    {
+      inject: () => () => {},
+      register: () => () => {},
+      entriesOfSlot: () => currentSlots,
+      subscribe: (_name, fn) => {
+        slotListener = fn
+        return () => { slotListener = null }
+      },
+    },
+  )
+  const unbind = monitor.bindSlotSubscription()
+  await monitor.refresh()
+  assert.equal(monitor.getSnapshot().report.kind, 'none')
+  currentSlots = [...officialBuiltinSlots, { options: { id: 'composer-predictions' }, module: 'dsh-composer-predictions' }]
+  slotListener?.()
+  assert.equal(monitor.getSnapshot().report.kind, 'active_coexistence')
+  monitor.dismiss()
+  assert.equal(monitor.getSnapshot().dismissed, true)
+  unbind()
+  monitor.dispose()
+  assert.equal(slotListener, null)
 })

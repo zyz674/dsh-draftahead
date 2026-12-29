@@ -2,7 +2,14 @@
 // Keep React resolved through ./react.ts so host require('react') runs once and never pulls react/jsx-runtime.
 import './react.ts'
 import { createClientApi } from './api.ts'
-import type { ClientContext, ObservableSnapshot, TriggerMenuState } from './dsh.ts'
+import { PluginConflictMonitor } from './conflicts.ts'
+import type {
+  ClientContext,
+  ObservableSnapshot,
+  RemoteClientService,
+  ShortcutsClientService,
+  TriggerMenuState,
+} from './dsh.ts'
 import { EN_DICT, LOCALE_NS, ZH_DICT } from './i18n.ts'
 import { createOverlayView } from './OverlayView.tsx'
 import { createSettingsView } from './SettingsView.tsx'
@@ -29,7 +36,41 @@ export function apply(ctx: ClientContext) {
     )
     const boundT = locale.bind(LOCALE_NS)
 
-    const SettingsView = createSettingsView(api, store, boundT)
+    let liveRemote: RemoteClientService | undefined
+    let liveShortcuts: ShortcutsClientService | undefined
+
+    const conflictMonitor = new PluginConflictMonitor(
+      () => liveRemote,
+      slots,
+    )
+    scope.effect(() => conflictMonitor.bindSlotSubscription(), 'nextcue: conflict-slots')
+    scope.effect(() => () => conflictMonitor.dispose(), 'nextcue: conflict-monitor')
+
+    // Optional Cordis services MUST be bound through child inject scopes so Cordis authorizes
+    // property access (e.g. remote:pluginInventory, shortcuts) without blocking core UI if absent.
+    scope.inject(['remote', 'remote:pluginInventory'], remoteScope => {
+      const boundRemote = remoteScope.remote
+      if (!boundRemote) return
+      liveRemote = boundRemote
+      void conflictMonitor.refresh()
+      remoteScope.effect(() => () => {
+        if (liveRemote === boundRemote) liveRemote = undefined
+      }, 'nextcue: optional-remote-inventory')
+    })
+
+    scope.inject(['shortcuts'], shortcutScope => {
+      const boundShortcuts = shortcutScope.shortcuts
+      if (!boundShortcuts) return
+      liveShortcuts = boundShortcuts
+      shortcutScope.effect(() => () => {
+        if (liveShortcuts === boundShortcuts) liveShortcuts = undefined
+      }, 'nextcue: optional-shortcuts')
+    })
+
+    const SettingsView = createSettingsView(api, store, boundT, {
+      conflictMonitor,
+      getHostShortcuts: () => liveShortcuts,
+    })
     slots.inject('settings.section', () =>
       slots.register(
         {
