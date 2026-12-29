@@ -76,29 +76,29 @@ Blends natively into DSH's Settings dialog (`NextCue 智能预测`), tracking on
 
 ### Step 1: Install `dsh-nextcue`
 
-Choose any of the three installation paths (no host source edits and no user compilation required; public remote install links take effect with the official `v1.0.0` release):
+Choose any of the three prebuilt installation paths (no host source edits and no user compilation required; public remote install links take effect with the official `v1.0.0` release; `dsh plugin` CLI requires `pnpm` on `PATH`):
 
-#### Option A — DSH Market (`dsh-market`)
+#### Option A — DSH Market (`dsh-market`, Prebuilt — Recommended)
 Search for **`NextCue`** (`dsh-nextcue`) inside `dsh-market` and install with one click.
 *(Available once the curation PR to `awesome-dsh-plugin` is merged and synced to `dsh-market`.)*
 
-#### Option B — DSH CLI (`dsh plugin`)
-Install into your target profile (e.g., `web`) from GitHub or npm:
+#### Option B — DSH CLI from npm (Prebuilt — Recommended)
+Install the prebuilt npm package into your target profile (e.g., `web`) with zero build scripts and zero local compilation:
 
 ```bash
-# From GitHub (available upon v1.0.0 public release)
-dsh plugin --profile web add github:zyz674/dsh-nextcue
-
-# Or from npm (available upon v1.0.0 npm publish)
+# From npm (available upon v1.0.0 npm publish, recommended)
 dsh plugin --profile web add dsh-nextcue
 ```
 
-#### Option C — GitHub Releases Prebuilt Tarball (`.tgz`)
-Download the prebuilt `dsh-nextcue-<version>.tgz` package from [GitHub Releases](https://github.com/zyz674/dsh-nextcue/releases) *(available upon `v1.0.0` release)* and install offline:
+#### Option C — GitHub Releases Prebuilt Tarball (`.tgz`, Prebuilt — Recommended)
+Download the prebuilt `dsh-nextcue-<version>.tgz` package from [GitHub Releases](https://github.com/zyz674/dsh-nextcue/releases) *(available upon `v1.0.0` release)* and install offline with zero compilation:
 
 ```bash
 dsh plugin --profile web add ./dsh-nextcue-1.0.0.tgz
 ```
+
+> [!NOTE]
+> **Installing directly from Git (`github:zyz674/dsh-nextcue`)**: This repository does not commit prebuilt `dist/` bundles and builds via `package.json`'s `prepack` script (`node build.mjs`). Under DSH `0.4.0-rc.1` (pnpm 11+/12+), running `dsh plugin --profile web add github:zyz674/dsh-nextcue` initially fails with `ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED` until you approve the commit-pinned package key printed by pnpm under `allowBuilds` in `$DSH_HOME/profiles/<profile>/pnpm-workspace.yaml` and re-run (which fetches devDependencies and builds locally). For a true zero-compilation install, use **npm**, **GitHub Releases `.tgz`**, or **`dsh-market`** above.
 
 ### Step 2: Enable & Authorize Provider (Required on First Install)
 
@@ -179,8 +179,8 @@ NextCue strictly reports verification evidence across four tiers (`[Real DSH]`, 
 | Target / Capability | Evidence Status | Scope & Notes |
 | --- | --- | --- |
 | **DSH Target Baseline (`dsh-v0.4.0-rc.1`)** | `[Real DSH]` / `[Static]` | Primary supported baseline. Uses async `Session.readEvents`, `AgentModel.current()`, `ctx.connection.fetch`, `conversation.input.overlay`, and `settings.section`. |
-| **Windows + DSH `0.4.0-rc.1` Web UI** | `[Real DSH]` | Verified in isolated official DSH `0.4.0-rc.1` Web UI against a local controlled SSE endpoint covering onboarding, next-message prediction, draft continuation, partial accept, 7-section settings, workspace isolation, 429 budget pause, 7-route 401/403 auth, and clean uninstall. |
-| **Host/Core/Client Logic & AC-13 Offline Suite** | `[Auto Test]` | 136 unit/scaffold/Host integration tests + 30 deterministic offline AC-13 eval cases passing on Node 22; `dist/client.js` verified zero third-party runtime dependencies. |
+| **Windows + DSH `0.4.0-rc.1` Web UI** | `[Real DSH]` | Verified in clean isolated official DSH `0.4.0-rc.1` Web UI using the `v1.0.0` release candidate against a local controlled SSE endpoint across AC-01–AC-12: default-disabled onboarding, cross-version upgrade (`0.0.0-arch.0 → 1.0.0`) vs. same-version reload, post-reply & draft continuation, Chinese `Intl.Segmenter` partial accept, stale concurrency aborts, dual-workspace isolation, 5-class secret redaction, `reasoning_unconfirmed` HTTP 422 interception, 5s timeout abort, HTTP `429` budget pause/recovery, 7-route `401/403` (including strict `Sec-Fetch-Site: same-site`), and clean 7-route `404` zero-residue uninstall (see [v1.0.0 Verification Report](docs/release/v1.0.0-verification-report.md)). |
+| **Host/Core/Client Logic & AC-13 Offline Suite** | `[Auto Test]` | 144 unit/scaffold/Host integration tests + 30 deterministic offline AC-13 eval cases passing on Node 22; `dist/client.js` verified zero third-party runtime dependencies. |
 | **Real Cloud Models (Latency, Caching & Billing)** | `[Unverified]` | Not yet benchmarked against live cloud providers; real latency, prompt cache hit rates, abort billing, and verified pricing tables remain unverified. |
 | **Native OS Chinese IME (Win / macOS / Linux)** | `[Unverified]` | Composition guards & 50ms post-composition window are covered by `[Auto Test]`; live OS IME candidates (Microsoft Pinyin, Sogou, macOS Pinyin, IBus/Fcitx) require platform testing. |
 | **macOS & Linux Platforms** | `[Unverified]` | `Option + →` default and per-OS keymaps are implemented and unit-tested, pending live OS verification. |
@@ -223,6 +223,7 @@ NextCue refuses to fabricate `$0` when real billing data is missing. If no verif
 - [Product Requirements Document (`prd.md`)](prd.md)
 - [DSH Interface Specification (`docs/spec/00-dsh-interface-spec.md`)](docs/spec/00-dsh-interface-spec.md)
 - [Architecture & Contracts (`docs/spec/01-architecture-and-contracts.md`)](docs/spec/01-architecture-and-contracts.md)
+- [v1.0.0 Verification Report (`docs/release/v1.0.0-verification-report.md`)](docs/release/v1.0.0-verification-report.md)
 - [Changelog (`CHANGELOG.md`)](CHANGELOG.md)
 - [Contributing Guide (`CONTRIBUTING.md`)](CONTRIBUTING.md)
 - [Third-Party Notices (`THIRD_PARTY_NOTICES.md`)](THIRD_PARTY_NOTICES.md)

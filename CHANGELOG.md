@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] — v1.0.0 Release Preparation
 
-> **Release status**: Core Host, Core, Client, offline Eval, brand visual assets, and open-source documentation are complete; final security/packaging audit, CI workflow setup, full AC-01–AC-13 regression sign-off, and public publication to GitHub Releases / npm / `awesome-dsh-plugin` are tracked for final release steps.
+> **Release status**: Core Host, Core, Client, security/concurrency audit, CI workflow, offline Eval, brand visual assets, open-source documentation, and Phase 6B full AC-01–AC-13 candidate-package verification (`docs/release/v1.0.0-verification-report.md`) are complete; public publication to GitHub Releases, npm, and `awesome-dsh-plugin` is scheduled for Phase 7.
 
 ### Added
 
@@ -39,6 +39,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Read-only competing plugin detection**: Inspects public `pluginInventory.list()` and `conversation.input.overlay` slot registrations to surface non-blocking coexistence notices for `dsh-composer-predictions`, `@bosaiting/dsh-composer-predictions`, `@michengai/dsh-codex-ui/composer`, or unknown third-party overlays without modifying other plugins.
 
 #### Quality Assurance, Brand & Open-Source Assets
-- **Automated tests & offline AC-13 Eval suite**: 136 unit/scaffold/Host integration tests plus 30 deterministic offline AC-13 evaluation cases covering constraint precedence, tool progress, silence, deduplication, chunking, workspace isolation, redaction, and feedback distillation.
+- **Automated tests & offline AC-13 Eval suite**: 144 unit/scaffold/Host integration tests plus 30 deterministic offline AC-13 evaluation cases covering constraint precedence, tool progress, silence, deduplication, chunking, workspace isolation, redaction, and feedback distillation.
 - **Original brand identity & sanitized demos**: Added `assets/market-icon.png` (512×512 PNG for `awesome-dsh-plugin` / `dsh-market`), `assets/logo.png`, `assets/banner.png`, and real DSH `0.4.0-rc.1` Web UI demo screenshots in `docs/demos/`.
 - **Open-source governance & bilingual docs**: Added `README.md`, `README.zh-CN.md`, `LICENSE` (MIT), `CONTRIBUTING.md`, `THIRD_PARTY_NOTICES.md`, `CHANGELOG.md`, and GitHub Issue templates.

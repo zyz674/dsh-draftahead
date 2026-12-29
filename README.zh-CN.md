@@ -76,29 +76,29 @@
 
 ### 第 1 步：安装 `dsh-nextcue`
 
-提供以下三种标准安装方式（均无需修改 DSH 宿主源码，也无需用户自行编译；以下 GitHub / Releases / npm 公开安装链接将随 `v1.0.0` 正式发布生效）：
+提供以下三种标准安装方式（均无需修改 DSH 宿主源码；以下 GitHub / Releases / npm 公开安装链接将随 `v1.0.0` 正式发布生效；命令行 `dsh plugin` 依赖 `PATH` 中可用的 `pnpm`）：
 
-#### 方式一：通过插件市场 `dsh-market` 安装
+#### 方式一：通过插件市场 `dsh-market` 安装（免编译推荐）
 在 `dsh-market` 中搜索 **`NextCue`** 或 **`dsh-nextcue`** 一键安装。
 *（向策展仓库 `awesome-dsh-plugin` 提交的收录 PR 审核合并并同步至 `dsh-market` 后可见。）*
 
-#### 方式二：通过 `dsh plugin` 命令行安装
-向目标 profile（例如 `web`）直接安装 GitHub 仓库或 npm 包：
+#### 方式二：通过 `dsh plugin` 命令行从 npm 安装（免编译推荐）
+向目标 profile（例如 `web`）安装预构建 npm 包（零构建脚本、零本地编译）：
 
 ```bash
-# 从 GitHub 安装（v1.0.0 公开发布后生效）
-dsh plugin --profile web add github:zyz674/dsh-nextcue
-
-# 或从 npm 安装（v1.0.0 发布至 npm 后生效）
+# 从 npm 安装预构建包（v1.0.0 发布至 npm 后生效，推荐）
 dsh plugin --profile web add dsh-nextcue
 ```
 
-#### 方式三：通过 GitHub Releases 预构建 `.tgz` 离线安装
-前往 [GitHub Releases](https://github.com/zyz674/dsh-nextcue/releases) 下载预构建的 `dsh-nextcue-<version>.tgz` 压缩包*（随 `v1.0.0` 正式发布提供）*，执行本地安装：
+#### 方式三：通过 GitHub Releases 预构建 `.tgz` 离线安装（免编译推荐）
+前往 [GitHub Releases](https://github.com/zyz674/dsh-nextcue/releases) 下载预构建的 `dsh-nextcue-<version>.tgz` 压缩包*（随 `v1.0.0` 正式发布提供）*，执行零编译本地安装：
 
 ```bash
 dsh plugin --profile web add ./dsh-nextcue-1.0.0.tgz
 ```
+
+> [!NOTE]
+> **从 Git 源码仓库安装（`github:zyz674/dsh-nextcue`）的限制说明**：本仓库源码分支不提交预构建的 `dist/` 产物，而是通过 `prepack` 脚本（`node build.mjs`）构建。在 DSH `0.4.0-rc.1`（pnpm 11+/12+）下直接运行 `dsh plugin --profile web add github:zyz674/dsh-nextcue` 会因安全策略首次报错 `ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED`，需按终端提示将该精确提交键写入 `$DSH_HOME/profiles/<profile>/pnpm-workspace.yaml` 的 `allowBuilds` 后重跑（期间会在本地拉取开发依赖并编译）。普通用户建议直接使用上方 **npm**、**GitHub Releases `.tgz`** 或 **`dsh-market`** 预构建安装方式。
 
 ### 第 2 步：首次授权并启用（必读）
 
@@ -179,8 +179,8 @@ NextCue 严格遵循四级证据制度（`[Real DSH]` / `[Auto Test]` / `[Static
 | 目标平台 / 能力范围 | 证据级别 | 实测口径与边界说明 |
 | --- | --- | --- |
 | **目标 DSH 基线（`dsh-v0.4.0-rc.1`）** | `[Real DSH]` / `[Static]` | 当前官方主基线；依赖异步 `Session.readEvents`、`AgentModel.current()`、`ctx.connection.fetch`、`conversation.input.overlay` 与 `settings.section`。 |
-| **Windows + DSH `0.4.0-rc.1` Web UI** | `[Real DSH]` | 已在干净隔离的官方 `0.4.0-rc.1` Web UI 中基于本地受控 SSE 接收端完成协议、出站脱敏载荷、7 分区设置、工作区隔离、HTTP `429` 预算熔断、7 路由 `401/403` 鉴权与零残留卸载交互验收。 |
-| **Host/Core/Client 核心逻辑与 AC-13 离线集** | `[Auto Test]` | Node 22 下 `136` 项脚手架/单元/真 Host 集成测试与 `30` 项 AC-13 离线合成评测全绿；`dist/client.js` 持续通过零第三方运行时依赖门禁。 |
+| **Windows + DSH `0.4.0-rc.1` Web UI** | `[Real DSH]` | 已在干净隔离的官方 `0.4.0-rc.1` Web UI 中基于 `v1.0.0` 候选包与本地受控 SSE 接收端完成 AC-01～AC-12 全量真机回归：全新安装默认关闭、跨版本升级（`0.0.0-arch.0 → 1.0.0`）与同版本重载、整句/续写/中文部分采纳、并发竞态中止、双工作区隔离、5 类合成脱敏、`reasoning_unconfirmed` 422 拦截、5 秒超时中止、HTTP `429` 预算熔断、7 路由 `401/403`（含 `Sec-Fetch-Site: same-site` 严格校验）与卸载 7 路由 `404` 零残留（详见 [v1.0.0 验收报告](docs/release/v1.0.0-verification-report.md)）。 |
+| **Host/Core/Client 核心逻辑与 AC-13 离线集** | `[Auto Test]` | Node 22 下 `144` 项脚手架/单元/真 Host 集成测试与 `30` 项 AC-13 离线合成评测全绿；`dist/client.js` 持续通过零第三方运行时依赖门禁。 |
 | **真实云端模型延迟、缓存命中与实付计费** | `[Unverified]` | 当前基线未对接真实云端模型做延迟/缓存/中止扣费基准测试，且未内置可核实价表（费用诚实显示「未知」）。 |
 | **Windows / macOS / Linux 原生中文输入法** | `[Unverified]` | 组合态识别与 `50ms` 保护窗已通过 `[Auto Test]`，尚未在各 OS 原生中文输入法（微软拼音/搜狗/macOS 拼音/Fcitx 等）实机选字验证。 |
 | **macOS 与 Linux 平台** | `[Unverified]` | macOS 默认 `Option + →` 及分平台键位已完成实现与单测，尚待 macOS / Linux 实机验收。 |
@@ -223,6 +223,7 @@ NextCue 严守「费用透明红线」：在缺少可核实单价表，或模型
 - [产品需求文档（`prd.md`）](prd.md)
 - [DSH 接口核查规格（`docs/spec/00-dsh-interface-spec.md`）](docs/spec/00-dsh-interface-spec.md)
 - [架构与通信契约（`docs/spec/01-architecture-and-contracts.md`）](docs/spec/01-architecture-and-contracts.md)
+- [v1.0.0 正式验收报告（`docs/release/v1.0.0-verification-report.md`）](docs/release/v1.0.0-verification-report.md)
 - [更新日志（`CHANGELOG.md`）](CHANGELOG.md)
 - [贡献指南（`CONTRIBUTING.md`）](CONTRIBUTING.md)
 - [第三方依赖与开源许可声明（`THIRD_PARTY_NOTICES.md`）](THIRD_PARTY_NOTICES.md)
