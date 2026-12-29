@@ -13,18 +13,21 @@ await build({
 })
 
 // Keep CommonJS bindings inside the factory. DSH supplies require and its React.
+// Pin classic JSX transform so future .tsx files use React.createElement and never pull react/jsx-runtime.
 await build({
   ...shared,
   entryPoints: ['src/client/index.ts'],
   outfile: manifest.exports['./client'],
   platform: 'browser',
   format: 'cjs',
+  jsx: 'transform',
   external: ['react'],
   banner: {
     js: `window.__ModuleLoader__.load({
   id: ${JSON.stringify(manifest.name)},
   factory(require) {
-    const module = { exports: {} };`,
+    const module = { exports: {} };
+    const exports = module.exports;`,
   },
   footer: { js: 'return module.exports;\n  }\n});' },
 })

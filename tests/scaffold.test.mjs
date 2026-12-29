@@ -3,8 +3,9 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import {
-  ConfigSchema, DEFAULT_CONFIG, DistillationSchema, ModelLineSchema, PredictionFrameSchema,
-  PredictionRequestSchema,
+  ApiFailureSchema, ConfigSchema, DEFAULT_CONFIG, DistillationSchema, FAILURE_CODES,
+  HistorySessionSummarySchema, ModelChoiceSchema, ModelLineSchema, PredictionFrameSchema,
+  PredictionRequestSchema, TurnRequestSchema,
 } from '../src/shared/contracts.ts'
 
 test('package resolves the Host and registers one Client factory using host React', async () => {
@@ -13,7 +14,12 @@ test('package resolves the Host and registers one Client factory using host Reac
   assert.equal(typeof host.apply, 'function')
 
   const modules = []
+  const buildScript = await readFile(new URL('../build.mjs', import.meta.url), 'utf8')
+  assert.match(buildScript, /jsx:\s*['"]transform['"]/)
   const script = await readFile(new URL(import.meta.resolve('dsh-nextcue/client')), 'utf8')
+  assert.match(script, /const exports = module\.exports;/)
+  assert.equal(script.includes('react/jsx-runtime'), false)
+  assert.equal(script.includes('zod'), false)
   runInNewContext(script, { window: { __ModuleLoader__: { load: item => modules.push(item) } } })
   assert.equal(modules.length, 1)
   assert.equal(modules[0].id, host.name)
@@ -85,4 +91,59 @@ test('distillation proposals must explicitly disclaim authorization', () => {
   assert.equal(DistillationSchema.safeParse(batch).success, false)
   proposal.non_authorizing = true
   assert.equal(DistillationSchema.safeParse(batch).success, true)
+})
+
+test('route-scoped failures require minimal read-only ModelRef context and reject extras', () => {
+  assert.equal(FAILURE_CODES.includes('provider_unauthorized'), true)
+  const route = { provider: 'deepseek-official', model: 'deepseek-reasoner' }
+
+  assert.equal(ApiFailureSchema.safeParse({ code: 'timeout' }).success, true)
+  assert.equal(ApiFailureSchema.safeParse({ code: 'timeout', route }).success, false)
+  assert.equal(ApiFailureSchema.safeParse({ code: 'provider_unauthorized' }).success, false)
+  assert.equal(ApiFailureSchema.safeParse({ code: 'reasoning_unconfirmed' }).success, false)
+  assert.equal(ApiFailureSchema.safeParse({ code: 'provider_unauthorized', route }).success, true)
+  assert.equal(ApiFailureSchema.safeParse({ code: 'reasoning_unconfirmed', route }).success, true)
+  assert.equal(ApiFailureSchema.safeParse({
+    code: 'provider_unauthorized', route: { ...route, apiKey: 'sk-leak' },
+  }).success, false)
+
+  assert.equal(PredictionFrameSchema.safeParse({ ...key, type: 'error', code: 'timeout' }).success, true)
+  assert.equal(PredictionFrameSchema.safeParse({ ...key, type: 'error', code: 'timeout', route }).success, false)
+  assert.equal(PredictionFrameSchema.safeParse({ ...key, type: 'error', code: 'provider_unauthorized' }).success, false)
+  assert.equal(PredictionFrameSchema.safeParse({ ...key, type: 'error', code: 'provider_unauthorized', route }).success, true)
+  assert.equal(PredictionFrameSchema.safeParse({ ...key, type: 'error', code: 'reasoning_unconfirmed', route }).success, true)
+})
+
+test('history summaries, model capability choices, and manual-empty turn phase enforce strict boundaries', () => {
+  assert.equal(HistorySessionSummarySchema.safeParse({ id: 'sess-1' }).success, true)
+  assert.equal(HistorySessionSummarySchema.safeParse({
+    id: 'sess-1', title: '修复登录重复请求', updatedAt: '2026-12-29T10:00:00Z',
+  }).success, true)
+  assert.equal(HistorySessionSummarySchema.safeParse({
+    id: 'sess-1', title: '   ',
+  }).success, false)
+  assert.equal(HistorySessionSummarySchema.safeParse({
+    id: 'sess-1', content: 'body must never leak',
+  }).success, false)
+
+  assert.equal(ModelChoiceSchema.safeParse({
+    provider: 'deepseek-official', model: 'deepseek-chat', label: 'DeepSeek Chat', reasoningOff: 'supported',
+  }).success, true)
+  assert.equal(ModelChoiceSchema.safeParse({
+    provider: 'openai', model: 'gpt-4o-mini', reasoningOff: 'none',
+  }).success, true)
+  assert.equal(ModelChoiceSchema.safeParse({
+    provider: 'custom', model: 'r1-forced', reasoningOff: 'unconfirmed',
+  }).success, true)
+  assert.equal(ModelChoiceSchema.safeParse({
+    provider: 'custom', model: 'r1-forced', reasoningOff: 'unknown',
+  }).success, false)
+  assert.equal(ModelChoiceSchema.safeParse({
+    provider: 'deepseek-official', model: 'deepseek-chat', reasoningOff: 'supported', headers: {},
+  }).success, false)
+
+  assert.equal(TurnRequestSchema.safeParse({ sessionId: 's1', viewId: 'v1', phase: 'running' }).success, true)
+  assert.equal(TurnRequestSchema.safeParse({ sessionId: 's1', viewId: 'v1', phase: 'idle' }).success, true)
+  assert.equal(TurnRequestSchema.safeParse({ sessionId: 's1', viewId: 'v1', phase: 'latest_completed' }).success, true)
+  assert.equal(TurnRequestSchema.safeParse({ sessionId: 's1', viewId: 'v1', phase: 'other' }).success, false)
 })

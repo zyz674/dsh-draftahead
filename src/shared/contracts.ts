@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-// NextCue v1 draft. These are plugin-owned types, not declarations of DSH APIs.
+// NextCue v1 frozen shared contracts. Plugin-owned types, not declarations of DSH APIs.
 export const LIMITS = {
   debounceMs: 800,
   minDraftChars: 3,
@@ -13,8 +13,18 @@ export const LIMITS = {
 const id = z.string().regex(/^\S(?:.*\S)?$/u)
 const positiveInt = z.int().positive()
 const revision = z.int().nonnegative()
-const model = z.strictObject({ provider: id, model: id })
-export type ModelRef = z.infer<typeof model>
+export const ModelRefSchema = z.strictObject({ provider: id, model: id })
+export type ModelRef = z.infer<typeof ModelRefSchema>
+
+export const REASONING_OFF_STATES = ['supported', 'unconfirmed', 'none'] as const
+export type ReasoningOffState = typeof REASONING_OFF_STATES[number]
+export const ModelChoiceSchema = z.strictObject({
+  provider: id,
+  model: id,
+  label: z.string().regex(/\S/).optional(),
+  reasoningOff: z.enum(REASONING_OFF_STATES),
+})
+export type ModelChoice = z.infer<typeof ModelChoiceSchema>
 
 // Only these non-sensitive fields belong to the Loader row.
 export const LineConfigSchema = z.strictObject({
@@ -25,7 +35,7 @@ export const LineConfigSchema = z.strictObject({
   maxCandidates: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   route: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('follow_session') }),
-    model.extend({ kind: z.literal('fixed') }),
+    z.strictObject({ kind: z.literal('fixed'), provider: id, model: id }),
   ]),
   performance: z.enum(['fast', 'balanced', 'quality', 'custom']),
 })
@@ -138,8 +148,15 @@ export const DEFAULT_CONFIG = {
   },
 } as const satisfies NextCueConfig
 
-// POST /turn binds a view to a live round or an idle draft snapshot.
-export type TurnRequest = { sessionId: string; viewId: string; phase: 'running' | 'idle' }
+// POST /turn binds a view to a live round, an idle draft snapshot, or a manual-only latest completed turn.
+export const TURN_PHASES = ['running', 'idle', 'latest_completed'] as const
+export type TurnPhase = typeof TURN_PHASES[number]
+export const TurnRequestSchema = z.strictObject({
+  sessionId: id,
+  viewId: id,
+  phase: z.enum(TURN_PHASES),
+})
+export type TurnRequest = z.infer<typeof TurnRequestSchema>
 export type TurnAnchor = TurnRequest & { turnId: string; policyRev: string }
 
 const requestKey = {
@@ -166,21 +183,35 @@ export const ModelLineSchema = z.union([
 ])
 export type ModelLine = z.infer<typeof ModelLineSchema>
 
+const GENERAL_FAILURE_CODES = [
+  'invalid', 'forbidden', 'stale', 'unavailable',
+  'budget_paused', 'timeout', 'invalid_stream', 'storage_failed',
+] as const
+export const ROUTE_FAILURE_CODES = ['provider_unauthorized', 'reasoning_unconfirmed'] as const
+export type RouteFailureCode = typeof ROUTE_FAILURE_CODES[number]
 export const FAILURE_CODES = [
-  'invalid', 'forbidden', 'stale', 'unavailable', 'reasoning_unconfirmed',
+  'invalid', 'forbidden', 'stale', 'unavailable',
+  ...ROUTE_FAILURE_CODES,
   'budget_paused', 'timeout', 'invalid_stream', 'storage_failed',
 ] as const
 export type FailureCode = typeof FAILURE_CODES[number]
 
+export const ApiFailureSchema = z.union([
+  z.strictObject({ code: z.enum(GENERAL_FAILURE_CODES) }),
+  z.strictObject({ code: z.enum(ROUTE_FAILURE_CODES), route: ModelRefSchema }),
+])
+export type ApiFailure = z.infer<typeof ApiFailureSchema>
+
 // Host → Client. A stream ends with exactly one of none / done / error.
-export const PredictionFrameSchema = z.discriminatedUnion('type', [
+export const PredictionFrameSchema = z.union([
   z.strictObject({
     ...requestKey, type: z.literal('candidate'), index: z.union([z.literal(0), z.literal(1), z.literal(2)]),
     text: candidateText,
   }),
   z.strictObject({ ...requestKey, type: z.literal('none') }),
   z.strictObject({ ...requestKey, type: z.literal('done'), count: positiveInt.max(LIMITS.maxCandidates) }),
-  z.strictObject({ ...requestKey, type: z.literal('error'), code: z.enum(FAILURE_CODES) }),
+  z.strictObject({ ...requestKey, type: z.literal('error'), code: z.enum(GENERAL_FAILURE_CODES) }),
+  z.strictObject({ ...requestKey, type: z.literal('error'), code: z.enum(ROUTE_FAILURE_CODES), route: ModelRefSchema }),
 ])
 export type PredictionFrame = z.infer<typeof PredictionFrameSchema>
 
@@ -201,7 +232,7 @@ export type PredictionState =
   | { state: 'Debouncing'; draftRev: number }
   | { state: 'Requesting'; guard: PredictionGuard }
   | { state: 'Streaming' | 'Ready'; guard: PredictionGuard; preview: Preview }
-  | { state: 'Error'; code: FailureCode }
+  | ({ state: 'Error' } & ApiFailure)
 
 // Host-only partition identity. Never accept filesystem paths from the Client.
 export type ProjectKey = { dataRoot: string; profile: string; workspaceId: string }
@@ -305,10 +336,18 @@ export type MemoryRequest =
     ))
   | { op: 'authorize_history'; policyRev: string; sessionId: string; historySessionIds: string[] }
   | { op: 'clear_all'; policyRev: string }
+export const HistorySessionSummarySchema = z.strictObject({
+  id,
+  title: z.string().regex(/\S/).optional(),
+  updatedAt: z.string().regex(/\S/).optional(),
+})
+export type HistorySessionSummary = z.infer<typeof HistorySessionSummarySchema>
+
 export type MemorySnapshot = {
   policyRev: string
   cards: MemoryCard[]
   historySessionIds?: string[]
+  availableHistorySessions?: HistorySessionSummary[]
 }
 
 // Client reports only its action. Host later correlates an actual user message.
@@ -316,12 +355,11 @@ export type FeedbackRequest = RequestKey & {
   index: Candidate['index']
   action: 'shown' | 'accept' | 'partial' | 'dismiss' | 'ignore'
 }
-export type ApiFailure = { code: FailureCode }
 export type NextCueApi = {
   turn: { request: TurnRequest; response: TurnAnchor }
   predict: { request: PredictionRequest; response: AsyncIterable<PredictionFrame> }
   settings: { request: SettingsRequest; response: SettingsSnapshot }
-  models: { request: { sessionId?: string }; response: { current: ModelRef | null; choices: ModelRef[] } }
+  models: { request: { sessionId?: string }; response: { current: ModelChoice | null; choices: ModelChoice[] } }
   memory: { request: MemoryRequest; response: MemorySnapshot }
   feedback: { request: FeedbackRequest; response: { recorded: boolean } }
   stats: { request: { op: 'read' | 'clear' }; response: Statistics }
