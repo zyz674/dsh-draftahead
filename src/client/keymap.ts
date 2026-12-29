@@ -152,7 +152,7 @@ export function isImeComposing(
 
 export function isForbiddenSendOrAltGraphEvent(event: KeyEventLike): boolean {
   if (event.getModifierState?.('AltGraph')) return true
-  const normalizedKey = event.key.toLowerCase()
+  const normalizedKey = normalizeEventKey(event.key)
   if (normalizedKey === 'altgraph') return true
   // Bare Enter, Shift+Enter, Ctrl+Enter, Meta+Enter (any Enter without Alt) are strict send-key redlines.
   if (normalizedKey === 'enter' && !event.altKey) return true
@@ -458,8 +458,8 @@ export function evaluateOverlayKeydown(input: KeyEvaluationInput): KeyDecision {
     return { kind: 'yield' }
   }
 
-  // Priority 4: Running Escape (yield to native stop shortcut) and send-key / AltGraph redlines.
-  if (input.sessionRunning && normalizeEventKey(event.key) === 'escape') {
+  // Priority 4: Yield while running (including native Escape), on send keys and AltGraph.
+  if (input.sessionRunning) {
     return { kind: 'yield' }
   }
   if (isForbiddenSendOrAltGraphEvent(event)) {

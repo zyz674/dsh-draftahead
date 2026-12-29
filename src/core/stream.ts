@@ -4,6 +4,9 @@ import { redact } from './redact.ts'
 
 const meta = /作为(?:一个)?\s*ai|你可以(?:这样|这么)?回复|以下是(?:我的)?建议|as an ai|you (?:can|could) (?:reply|respond)|here are (?:some )?suggestions/i
 
+// Reject obvious approvals and execution imperatives before the first streamed preview.
+const execution = /(?:^|[，,。！!；;]\s*)(?:[那就请并再先好的你]*(?:帮我)?(?:直接|现在|立即|马上|开始|可以|自动|继续)?(?:修复|改代码|修改代码|执行|运行测试|提交|推送|部署|开工)|(?:please\s+)?(?:go ahead|approved|(?:now\s+)?(?:commit|push|deploy|apply|edit|fix|run|execute))\b)/iu
+
 function suffix(draft: string, candidate: string): string {
   for (let n = Math.min(draft.length, candidate.length); n > 0; n--) {
     if (draft.endsWith(candidate.slice(0, n))) return candidate.slice(n)
@@ -45,10 +48,12 @@ export class ModelLines {
   private closed = false
   private limit: number
   private draft: string | undefined
+  private review: boolean
 
-  constructor(limit: number = LIMITS.maxCandidates, draft?: string) {
+  constructor(limit: number = LIMITS.maxCandidates, draft?: string, review = false) {
     this.limit = Math.min(limit, LIMITS.maxCandidates)
     this.draft = draft
+    this.review = review
   }
 
   get hasRemainder() {
@@ -93,6 +98,7 @@ export class ModelLines {
     if (unsafe(parsed.c)) return
     const text = this.draft === undefined ? parsed.c.trim() : suffix(this.draft, parsed.c)
     if (!/\S/u.test(text) || (text !== parsed.c && unsafe(text))) return
+    if (this.review && execution.test(text.normalize('NFKC').trim())) return
     const normalized = text.normalize('NFKC').toLowerCase().replace(/\s/gu, '')
     const key = normalized.replace(/\p{P}/gu, '') || (this.draft === undefined ? '' : normalized)
     if (!key || this.seen.some(previous => similar(previous, key))) return

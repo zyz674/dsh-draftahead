@@ -26,7 +26,8 @@ type Sample = {
   seq: number
   workspace: string | null
   candidates: { hash: string; redacted?: string }[]
-  shown: boolean
+  draftLength: number
+  shown: boolean | 'recording'
   accepted?: number
   expires: number
 }
@@ -36,17 +37,18 @@ type Sample = {
 export function createTracker(onOutcome: (sample: Sample, event: FeedbackEvent) => void,
   record?: ReturnType<typeof createStats>['record']) {
   const issued = new Map<string, Sample>()
-  const seen = new Set<string>()
   let pending = 0
   const outcomes = { accepted_verbatim: 0, accepted_edited: 0, partial_accepted: 0, dismissed_or_ignored: 0 }
   const summary = () => ({ pending, outcomes: { ...outcomes } as Readonly<typeof outcomes> }) as const
 
-  function register(key: RequestKey, session: Session, workspace: string | null, learn: boolean) {
+  function register(key: RequestKey, session: Session, workspace: string | null, learn: boolean, draft = '') {
     const sample: Sample = { key, session, workspace, seq: session.seq, candidates: [], shown: false,
-      expires: Date.now() + 600_000 }
+      draftLength: learn ? redact(draft).length : 0, expires: Date.now() + 600_000 }
+    let started = false
     return (text: string) => {
-      if (!sample.candidates.length) {
-        if (seen.has(key.requestId) || issued.has(key.requestId)) {
+      if (!started) {
+        started = true
+        if (issued.has(key.requestId)) {
           // Ambiguous replay must not be interpreted against the first candidate.
           issued.delete(key.requestId)
           return
@@ -66,7 +68,12 @@ export function createTracker(onOutcome: (sample: Sample, event: FeedbackEvent) 
     outcomes[outcome]++
     pending--
     const saved = record?.(requestId, outcome)
-    onOutcome(sample, { requestId, at: new Date().toISOString(), outcome, ...diff && { redactedDiff: diff } })
+    // Statistics are independent of optional learning, even if the policy is being replaced.
+    try {
+      onOutcome(sample, { requestId, at: new Date().toISOString(), outcome, ...diff && { redactedDiff: diff } })
+    } catch {
+      // Drop the sample for learning. Never propagate project or policy errors into the chat.
+    }
     return saved ?? true
   }
 
@@ -77,18 +84,18 @@ export function createTracker(onOutcome: (sample: Sample, event: FeedbackEvent) 
         s.expires <= Date.now() || !s.candidates[index] ||
         Object.keys(s.key).some(k => s.key[k as keyof RequestKey] !== request[k as keyof RequestKey])) return false
     if (action === 'shown') {
-      if (seen.has(requestId)) return false
-      seen.add(requestId)
+      if (s.shown) return false
+      s.shown = 'recording'
       // An ID already persisted by another mount must never claim its pending outcome.
       const confirm = (saved: boolean) => {
-        if (!saved) return false
+        if (!saved || issued.get(requestId) !== s) return false
         s.shown = true
         pending++
         return true
       }
       return record ? record(requestId, null).then(confirm) : confirm(true)
     }
-    if (!s.shown) return false
+    if (s.shown !== true) return false
     if (action === 'partial') return finish(s, 'partial_accepted')
     else if (s.accepted !== undefined) return false
     else if (action === 'accept') s.accepted = index
@@ -110,8 +117,9 @@ export function createTracker(onOutcome: (sample: Sample, event: FeedbackEvent) 
     if (!text.trim()) return
     const s = matches[0]!
     const candidate = s.candidates[s.accepted!]!
+    // A rewritten draft prefix might otherwise be persisted as the removed side of an edit.
     const saved = candidate.hash === digest(text) ? finish(s, 'accepted_verbatim')
-      : finish(s, 'accepted_edited', candidate.redacted && editDiff(candidate.redacted, text))
+      : finish(s, 'accepted_edited', candidate.redacted && editDiff(candidate.redacted, text, s.draftLength))
     // There is no HTTP caller for a real session event. Keep the persisted sample pending on failure.
     if (saved instanceof Promise) void saved.catch(() => {})
   }
@@ -123,7 +131,7 @@ export function createTracker(onOutcome: (sample: Sample, event: FeedbackEvent) 
 }
 
 type Task = {
-  kind: 'distillation'
+  inFlight: boolean
   session: Session
   controller: AbortController
   ready: boolean
@@ -135,9 +143,10 @@ export function createFeedback(ctx: Host, settings: ReturnType<typeof createSett
   const tasks = new Map<string, Task>()
   const running = new WeakSet<Session>()
 
-  function cancel(session?: Session) {
+  function cancel(session?: Session, inFlightOnly = false) {
     for (const [workspace, task] of tasks) {
       if (session && task.session !== session) continue
+      if (inFlightOnly && !task.inFlight) continue
       clearTimeout(task.timer)
       task.controller.abort()
       tasks.delete(workspace)
@@ -201,6 +210,7 @@ export function createFeedback(ctx: Host, settings: ReturnType<typeof createSett
       delete task.timer
       if (running.has(task.session)) return
       if (busy()) return schedule(task, workspace, snapshot)
+      task.inFlight = true
       const { line, local } = snapshot.config
       const deadline = line.performance === 'custom' ? local.custom.timeoutMs : LIMITS.timeoutMs
       task.timer = setTimeout(() => cancel(task.session), deadline)
@@ -216,7 +226,7 @@ export function createFeedback(ctx: Host, settings: ReturnType<typeof createSett
     if (!workspace || snapshot.policyRev !== key.policyRev || !learningAllowed(snapshot.config)) return
     const old = tasks.get(workspace)
     if (old) cancel(old.session)
-    const task: Task = { kind: 'distillation', session, controller: new AbortController(), ready: false }
+    const task: Task = { inFlight: false, session, controller: new AbortController(), ready: false }
     tasks.set(workspace, task)
     void memory.record(session, workspace, key.policyRev, event).then(ready => {
       if (tasks.get(workspace) !== task) return
@@ -227,7 +237,11 @@ export function createFeedback(ctx: Host, settings: ReturnType<typeof createSett
   }, stats.record)
 
   function event(session: Session, event: SessionEvent) {
-    if (event.type === 'turn/start') running.add(session)
+    if (event.type === 'turn/start') {
+      running.add(session)
+      // Keep a queued idle batch, but a running call cannot span another turn.
+      cancel(session, true)
+    }
     if (event.type === 'turn/end') {
       running.delete(session)
       for (const [workspace, task] of tasks) {

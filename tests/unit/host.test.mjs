@@ -3,6 +3,21 @@ import test from 'node:test'
 import { ConfigSchema, PredictionFrameSchema } from '../../src/shared/contracts.ts'
 import { delta, fails, fixture, frames, mainModel, ok, provider, stop, suggestion } from './fixture.mjs'
 
+test('current review-only constraints suppress explicit approval or execution in B1 and B2 before streaming', async t => {
+  const f = await fixture(t)
+  await f.enableDraft()
+  f.state.stream = async function *() {
+    yield delta('{"c":"直接修复并提交。"}\n{"c":"Go ahead and deploy."}\n{"c":"先解释原因，暂时不要改代码。"}\n')
+    yield stop
+  }
+  for (const input of [f.manual, () => f.draft('先讨论方案')]) {
+    const stream = await frames(f.post('predict', await input()))
+    assert.deepEqual(stream.map(e => e.type), ['candidate', 'done'])
+    assert.equal(stream[0].text, '先解释原因，暂时不要改代码。')
+    assert.equal(stream[0].index, 0)
+  }
+})
+
 test('manual-only and idle anchors cannot trigger automatic prediction, unauthorized drafts do not dispatch', async t => {
   const f = await fixture(t)
   await f.authorize()

@@ -1,6 +1,6 @@
 // Same-origin Fetch transport for all 7 NextCue exact POST endpoints (Phases 1–4).
 // Never logs session content, config, or raw responses to console.
-import { PATHS } from '../shared/constants.ts'
+import { LIMITS, PATHS } from '../shared/constants.ts'
 import type {
   ApiFailure,
   FeedbackRequest,
@@ -182,29 +182,72 @@ export function buildFeedbackPayload(request: FeedbackRequest): FeedbackRequest 
   }
 }
 
-export function createClientApi(fetchImpl?: FetchLike): NextCueClientApi {
+export function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal.aborted) return resolve()
+    const timer = setTimeout(finish, ms)
+    function finish() {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    signal.addEventListener('abort', finish, { once: true })
+  })
+}
+
+export function createClientApi(fetchImpl?: FetchLike, lifetime?: AbortSignal): NextCueClientApi {
   const doFetch: FetchLike = fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
 
-  async function postJson<T>(
+  // Cover both the initial fetch and decoding. A disconnected bridge may never return headers.
+  async function bounded<T>(parent: AbortSignal | undefined, work: (signal: AbortSignal) => Promise<T>) {
+    const deadline = new AbortController()
+    const signal = AbortSignal.any([deadline.signal, ...parent ? [parent] : [], ...lifetime ? [lifetime] : []])
+    const aborted = { ok: false, status: 0, failure: null, aborted: true } as const
+    if (signal.aborted) return aborted
+    const timer = setTimeout(() => deadline.abort(), LIMITS.timeoutMs)
+    let cancel!: () => void
+    const stop = new Promise<typeof aborted>(resolve => {
+      cancel = () => resolve(aborted)
+      signal.addEventListener('abort', cancel, { once: true })
+    })
+    try {
+      return await Promise.race([work(signal), stop])
+    } catch (error) {
+      return { ok: false, status: 0, failure: null, aborted: isAbortError(error, signal) } as const
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', cancel)
+    }
+  }
+
+  function post(path: string, payload: unknown, signal: AbortSignal) {
+    return doFetch(path, {
+      method: 'POST',
+      mode: 'same-origin',
+      redirect: 'error',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    })
+  }
+
+  function postJson<T>(
     path: string,
     payload: unknown,
     guard: (value: unknown) => value is T,
-    signal?: AbortSignal,
+    parent?: AbortSignal,
   ): Promise<ApiResult<T>> {
-    let response: Response
-    try {
-      const init: RequestInit = {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      }
-      if (signal) init.signal = signal
-      response = await doFetch(path, init)
-    } catch (error) {
-      return { ok: false, status: 0, failure: null, aborted: isAbortError(error, signal) }
-    }
+    return bounded(parent, signal => readJson(path, payload, guard, signal))
+  }
 
+  async function readJson<T>(
+    path: string,
+    payload: unknown,
+    guard: (value: unknown) => value is T,
+    signal: AbortSignal,
+  ): Promise<ApiResult<T>> {
+    const response = await post(path, payload, signal)
     if (!response.ok) {
       const failure = await decodeFailure(response)
       return { ok: false, status: response.status, failure }
@@ -212,6 +255,7 @@ export function createClientApi(fetchImpl?: FetchLike): NextCueClientApi {
 
     const contentType = response.headers.get('content-type') ?? ''
     if (!/^application\/json\b/i.test(contentType)) {
+      void response.body?.cancel().catch(() => {})
       return { ok: false, status: response.status, failure: null }
     }
 
@@ -232,19 +276,7 @@ export function createClientApi(fetchImpl?: FetchLike): NextCueClientApi {
     onCandidate: (candidate: CandidateFrame) => void,
     signal: AbortSignal,
   ): Promise<PredictStartResult> {
-    let response: Response
-    try {
-      response = await doFetch(PATHS.predict, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal,
-      })
-    } catch (error) {
-      return { ok: false, status: 0, failure: null, aborted: isAbortError(error, signal) }
-    }
-
+    const response = await post(PATHS.predict, payload, signal)
     if (!response.ok) {
       const failure = await decodeFailure(response)
       return { ok: false, status: response.status, failure }
@@ -252,11 +284,7 @@ export function createClientApi(fetchImpl?: FetchLike): NextCueClientApi {
 
     const contentType = response.headers.get('content-type') ?? ''
     if (!/^application\/x-ndjson\b/i.test(contentType) || !response.body) {
-      try {
-        await response.body?.cancel()
-      } catch {
-        // ignore
-      }
+      void response.body?.cancel().catch(() => {})
       return { ok: false, status: response.status, failure: { code: 'invalid_stream' } }
     }
 
@@ -293,16 +321,17 @@ export function createClientApi(fetchImpl?: FetchLike): NextCueClientApi {
     },
 
     predictNextMessage(key, trigger, onCandidate, signal) {
-      return postPredictStream(buildNextMessagePredictPayload(key, trigger), key, onCandidate, signal)
+      return bounded(signal, active =>
+        postPredictStream(buildNextMessagePredictPayload(key, trigger), key, onCandidate, active))
     },
 
     predictDraftContinuation(key, trigger, draft, onCandidate, signal) {
-      return postPredictStream(
+      return bounded(signal, active => postPredictStream(
         buildDraftContinuationPredictPayload(key, trigger, draft),
         key,
         onCandidate,
-        signal,
-      )
+        active,
+      ))
     },
 
     memory(request, signal) {

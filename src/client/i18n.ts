@@ -283,7 +283,7 @@ export const ZH_DICT = {
   'about.commitments.title': '核心安全与工程承诺',
   'about.commitments.body': '永不自动发送消息、调用工具或更改权限；明确会话约束永远高于已学习偏好；所有出站文本均经本地敏感信息脱敏；无开发者中转服务器、无遥测、无广告；全部副作用可逆，禁用或卸载零残留。',
   'about.advanced.summary': '文档、开源仓库与问题反馈说明',
-  'about.advanced.body': 'NextCue 当前处于公开发布前内部验收阶段（v1.0.0 尚未公开发布）。正式开源后将在此处提供官方使用文档、GitHub 仓库（dsh-nextcue）与问题反馈入口。',
+  'about.advanced.body': '官方仓库与使用文档请见 https://github.com/zyz674/dsh-nextcue。问题反馈请访问 https://github.com/zyz674/dsh-nextcue/issues。仓库公开前仅限获授权的成员访问。提交前请移除密钥、对话原文和个人路径。',
 
   // Common statuses & Overlay notices
   'status.loading': '正在加载 NextCue 配置与模型列表...',
@@ -578,7 +578,7 @@ export const EN_DICT = {
   'about.commitments.title': 'Core Safety Commitments',
   'about.commitments.body': 'Never auto-sends messages, calls tools, or changes permissions. Explicit conversation constraints always override learned preferences. All outbound text undergoes local secret redaction. Zero developer relay, telemetry, or ads. Reversible zero-residue unload.',
   'about.advanced.summary': 'Documentation, Repository & Issue Tracker',
-  'about.advanced.body': 'NextCue is currently in pre-release verification prior to v1.0.0 public launch. Official documentation, GitHub repository (dsh-nextcue), and issue links will be published upon public release.',
+  'about.advanced.body': 'Find the official repository and documentation at https://github.com/zyz674/dsh-nextcue and use https://github.com/zyz674/dsh-nextcue/issues for feedback. Access requires permission until the repository is public. Remove secrets, conversation text and personal paths before posting.',
 
   // Common statuses & Overlay notices
   'status.loading': 'Loading NextCue settings and models...',

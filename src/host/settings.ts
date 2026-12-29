@@ -37,7 +37,8 @@ function checkSettings({ line, local, privacy }: NextCueConfig) {
     for (const binding of Object.values(platform)) {
       if (binding === null) continue
       const modifiers = parse(identifier, binding).toLowerCase().split('+')
-      const key = modifiers.pop()!
+      const rawKey = modifiers.pop()!
+      const key = rawKey === 'return' ? 'enter' : rawKey === 'esc' ? 'escape' : rawKey
       const normalized = [...modifiers.sort(), key].join('+')
       if (!key || modifiers.some(m => !['alt', 'ctrl', 'shift', 'meta'].includes(m)) ||
           new Set(modifiers).size !== modifiers.length || used.has(normalized) ||

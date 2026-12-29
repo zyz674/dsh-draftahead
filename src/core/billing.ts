@@ -38,6 +38,7 @@ export function estimateCost(usage: TokenUsage, price?: Price, currency = price?
 }
 
 export function aggregate(entries: readonly Charges[], currency?: string): Charges & { requests: number } {
+  if (!entries.length) return { requests: 0, usage: readUsage(), cost: 'unknown' }
   const usage: TokenUsage = { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 }
   let amount: Reading = 0
   for (const entry of entries) {

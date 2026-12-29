@@ -10,14 +10,14 @@ import type { createStats, Settle } from './stats.ts'
 type Terminal = Exclude<PredictionFrame, { type: 'candidate' }>
 
 export async function predict(job: Job, key: RequestKey, call: PreparedCall, prompt: { system: string; text: string },
-  limit: number, draft: string | undefined, cache: CacheEntry, isCurrent: () => boolean,
+  limit: number, draft: string | undefined, review: boolean, cache: CacheEntry, isCurrent: () => boolean,
   issued: (text: string) => void, stats: ReturnType<typeof createStats>) {
   const { signal } = job.controller
   signal.throwIfAborted()
   if (!isCurrent()) reject('stale')
 
   const encoder = new TextEncoder()
-  const parser = new ModelLines(limit, draft)
+  const parser = new ModelLines(limit, draft, review)
   const texts: string[] = []
   let silent = false
   let closed = false

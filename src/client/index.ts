@@ -19,7 +19,9 @@ import { installNextCueStyles } from './styles.ts'
 export const name = 'dsh-nextcue'
 
 export function apply(ctx: ClientContext) {
-  const api = createClientApi()
+  const lifetime = new AbortController()
+  ctx.effect(() => () => lifetime.abort(), 'nextcue: requests')
+  const api = createClientApi(undefined, lifetime.signal)
   const store = new NextCueClientStore(api)
 
   ctx.effect(() => () => store.dispose(), 'nextcue: store')
@@ -52,7 +54,7 @@ export function apply(ctx: ClientContext) {
       const boundRemote = remoteScope.remote
       if (!boundRemote) return
       liveRemote = boundRemote
-      void conflictMonitor.refresh()
+      void conflictMonitor.refresh().catch(() => {})
       remoteScope.effect(() => () => {
         if (liveRemote === boundRemote) liveRemote = undefined
       }, 'nextcue: optional-remote-inventory')

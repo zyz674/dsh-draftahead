@@ -69,6 +69,19 @@ test('built Host resolves optional Cordis workspace ownership and drops draft re
   assert.equal(f.routes.size, 0)
 })
 
+test('the same 5000 ms deadline also cancels an incomplete POST body before preparation', async t => {
+  const f = await fixture(t)
+  await f.authorize()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let cancelled = false
+  const body = new ReadableStream({ cancel() { cancelled = true } })
+  const response = f.post('predict', {}, { body, duplex: 'half' })
+  t.mock.timers.tick(5000)
+  await fails(response, 'timeout')
+  assert.ok(cancelled)
+  assert.equal(f.state.prepared.length, 0)
+})
+
 test('5000 ms is a single hard deadline spanning prepare and stalled stream, including actual AbortSignal', async t => {
   const f = await fixture(t)
   await f.authorize()

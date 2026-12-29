@@ -37,8 +37,7 @@ function isTriggerMenuOpenOrUnknown(
   if (!menu) return true
   try {
     const snap = menu.getSnapshot()
-    if (!snap) return true
-    if (snap.open) return true
+    if (snap?.open !== false) return true
     if (snap.hit !== null && snap.hit !== undefined) return true
     if (Array.isArray(snap.groups) && snap.groups.some(g => g?.status === 'pending')) return true
     return false
@@ -49,6 +48,7 @@ function isTriggerMenuOpenOrUnknown(
 
 function isElementFocused(el: HTMLElement | null): boolean {
   if (!el || !el.isConnected) return false
+  if (el.ownerDocument.hidden || !el.ownerDocument.hasFocus()) return false
   const active = el.ownerDocument?.activeElement
   return active === el || (active !== null && el.contains(active))
 }
@@ -102,6 +102,7 @@ export function createOverlayView(
     const occurrencesCount = occurrences.length
 
     const overlayRef = React.useRef<HTMLDivElement | null>(null)
+    const paintedRef = React.useRef<string | null>(null)
     const cardRef = React.useRef<HTMLElement | null>(null)
     const editorRef = React.useRef<HTMLElement | null>(null)
     const scrollRef = React.useRef<HTMLElement | null>(null)
@@ -206,7 +207,7 @@ export function createOverlayView(
 
     // Register active overlay sessionId for settings page; clear on unmount or session switch.
     const prevSessionIdRef = React.useRef(sessionId)
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
       if (prevSessionIdRef.current !== sessionId) {
         prevSessionIdRef.current = sessionId
         controller.handleSessionChanged()
@@ -231,17 +232,17 @@ export function createOverlayView(
     // Observe running edge (true -> false) in this view.
     React.useEffect(() => {
       controller.handleRunningChange(running)
-    }, [controller, running])
+    }, [controller, running, sessionId])
 
     // Process draft / draftRev / phase / claim / occurrences synchronously before paint
     // so partial acceptance pendingSelfInsert rebinds on the same frame without flicker.
     React.useLayoutEffect(() => {
       controller.handleDraftOrPhaseChange()
-    }, [controller, draft, draftRev, phase, hasClaim, occurrencesCount])
+    }, [controller, sessionId, draft, draftRev, phase, hasClaim, occurrencesCount])
 
     // Card-scoped DOM discovery, Lexical root replacement MutationObserver,
     // capture-phase keydown, IME/blur/input/selectionchange/window-focus listeners, and rAF geometry sync.
-    const configEnabled = Boolean(storeSnap.settings?.config.line.enabled)
+    const configEnabled = Boolean(storeSnap.settings?.config.line.enabled && storeSnap.settings.config.privacy.permissions.sessionContext)
 
     React.useEffect(() => {
       if (!configEnabled) {
@@ -261,9 +262,10 @@ export function createOverlayView(
       let resizeObserver: ResizeObserver | null = null
       let rafId = 0
       let pendingExpireRaf = 0
+      let disposed = false
 
       const scheduleMeasure = () => {
-        if (rafId) return
+        if (disposed || rafId) return
         rafId = requestAnimationFrame(() => {
           rafId = 0
           const activePreview = controller.getActivePreview()
@@ -295,10 +297,11 @@ export function createOverlayView(
           enabled,
           phase: cur.phase,
           hasClaim: cur.hasClaim,
-          isFocused: isElementFocused(boundEditor),
+          isFocused: isElementFocused(boundEditor) && isEditorActuallyEditable(boundEditor),
           sessionRunning: cur.running,
           draft: cur.draft,
-          hasPreview: activePreview !== null && cur.occurrencesCount === 0,
+          hasPreview: activePreview !== null && paintedRef.current === activePreview.guard.requestId &&
+            !controller.hasPendingSelfInsert() && cur.occurrencesCount === 0,
           candidateCount: activePreview?.preview.candidates.length ?? 0,
           menuOpenOrUnknown: isTriggerMenuOpenOrUnknown(cur.triggerMenu),
           hasTriggerMenuDom: cardEl.querySelector('[data-trigger-menu]') !== null,
@@ -321,6 +324,7 @@ export function createOverlayView(
           return
         }
 
+        if (decision.action !== 'manual' && !controller.canUsePreview()) return
         event.preventDefault()
         event.stopPropagation()
 
@@ -370,12 +374,15 @@ export function createOverlayView(
       }
 
       const onWindowFocus = () => {
+        void store.refreshSettings()
         controller.handleWindowFocusOrVisibility()
       }
 
       const onVisibilityChange = () => {
         if (document.visibilityState === 'visible') {
-          controller.handleWindowFocusOrVisibility()
+          onWindowFocus()
+        } else {
+          controller.handleBlur()
         }
       }
 
@@ -484,15 +491,13 @@ export function createOverlayView(
       vv?.addEventListener('resize', onViewportResize)
       document.addEventListener('selectionchange', onSelectionChange)
       window.addEventListener('focus', onWindowFocus)
+      window.addEventListener('blur', onBlur)
       document.addEventListener('visibilitychange', onVisibilityChange)
 
-      let fontsCanceled = false
-      void document.fonts?.ready?.then(() => {
-        if (!fontsCanceled) scheduleMeasure()
-      })
+      void document.fonts?.ready?.then(scheduleMeasure, () => {})
 
       return () => {
-        fontsCanceled = true
+        disposed = true
         if (rafId) cancelAnimationFrame(rafId)
         if (pendingExpireRaf) cancelAnimationFrame(pendingExpireRaf)
         cardObserver.disconnect()
@@ -500,8 +505,11 @@ export function createOverlayView(
         vv?.removeEventListener('resize', onViewportResize)
         document.removeEventListener('selectionchange', onSelectionChange)
         window.removeEventListener('focus', onWindowFocus)
+        window.removeEventListener('blur', onBlur)
         document.removeEventListener('visibilitychange', onVisibilityChange)
         unbindNodes()
+        cardRef.current = null
+        imeRef.current = { composing: false, lastCompositionEndAt: 0 }
       }
     }, [controller, configEnabled, sessionId])
 
@@ -521,6 +529,10 @@ export function createOverlayView(
       activePreview && selectedCandidate ? selectedCandidate.text.slice(activePreview.consumed) : ''
     const canShowGhost =
       configEnabled &&
+      activeGuard?.sessionId === sessionId &&
+      activeGuard.policyRev === storeSnap.settings?.policyRev &&
+      activeGuard.draftRev === draftRev &&
+      activeGuard.draftSnapshot === draft &&
       phase === 'plain' &&
       !hasClaim &&
       occurrencesCount === 0 &&
@@ -544,6 +556,7 @@ export function createOverlayView(
     const paintedIndex = isGhostPainted && selectedCandidate ? selectedCandidate.index : null
 
     React.useLayoutEffect(() => {
+      paintedRef.current = paintedRequestId
       if (paintedRequestId !== null && paintedIndex !== null) {
         controller.markPreviewShown(paintedRequestId, paintedIndex)
       }

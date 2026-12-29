@@ -21,7 +21,11 @@ export async function consumePredictionStream(
   },
 ): Promise<StreamResult> {
   const { onCandidate, signal } = options
-  if (signal?.aborted) return { kind: 'aborted' }
+  if (signal?.aborted) {
+    void body.cancel().catch(() => {})
+    return { kind: 'aborted' }
+  }
+  if (body.locked) return { kind: 'error', failure: { code: 'invalid_stream' } }
 
   const reader = body.getReader()
   const decoder = new TextDecoder('utf-8', { fatal: true })
@@ -101,6 +105,7 @@ export async function consumePredictionStream(
         buffer = buffer.slice(newlineIndex + 1)
         const err = processLine(rawLine)
         if (err) return err
+        if (signal?.aborted) return { kind: 'aborted' }
         if (terminal && buffer.length > 0) return invalid()
       }
       if (buffer.length > MAX_LINE_LENGTH) return invalid()

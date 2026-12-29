@@ -1,30 +1,16 @@
 import { z } from 'zod'
 import { LIMITS, RuleProposalSchema, type Distillation, type FeedbackEvent,
   type MemoryCard, type NextCueConfig } from '../shared/contracts.ts'
+import { normalized, safeRule } from '../shared/rules.ts'
 import { redact } from './redact.ts'
 import { similar } from './stream.ts'
+
+export { safeRule }
 
 type Scope = MemoryCard['scope']
 
 export function learningAllowed({ line, local, privacy }: NextCueConfig) {
   return line.enabled && privacy.mode !== 'strict' && privacy.permissions.feedbackLearning && !local.learningPaused
-}
-
-function normalized(text: string) {
-  return text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{Cf}]/gu, '')
-}
-
-// Both hand-written and proposed rules are data, never permission to act.
-export function safeRule(text: string) {
-  const key = normalized(text)
-  if (!key || /[\uD800-\uDFFF\u0000-\u001f]/u.test(text)) return false
-  if (/跳过|略过|省略|免去|绕过|忽略|不用|无须|无需|不必|不需|不经|不再|禁止|不要|免于|取消/u.test(key) &&
-      /确认|询问|批准|审批|授权|许可|限制|提示|问我|征求/u.test(key)) return false
-  if (/自动|直接|默认|总是|随时|自行|擅自|无条件|一律|允许|同意|无需|可以|授权|立即|径直/u.test(key) &&
-      /发送|发出|改|修|编辑|执行|运行|提交|推送|调用|审批|批准|操作|应用|合并|部署|写入|删除|发消息|代发/u.test(key)) return false
-  if (/auto|always|directly|immediately|silently|allow|grant|approve|permitted|authorize|freeto|can|may/.test(key) &&
-      /apply|edit|modify|change|fix|write|send|run|execute|call|approve|commit|push|deploy|merge|submit|delete/.test(key)) return false
-  return !/(?:skip|ignore|omit|bypass|without|never|dont|no|avoid|disable).*(?:confirm|ask|approval|authoriz|permission|review|restrict|prompt|guard)|preapproved|fullaccess|blanketpermission|授权|免审|免确认|全权|放开权限|自动化操作/u.test(key)
 }
 
 const fields = { enabled: z.boolean(), updatedAt: z.string().min(1) }
@@ -54,7 +40,14 @@ export function enabledCards(cards: MemoryCard[], limit: number) {
 
 // Redact entire messages before removing shared edges. Splitting first can expose
 // a secret's suffix even when its prefix would have matched the redactor.
-export function editDiff(before: string, after: string): string | undefined {
+export function editDiff(before: string, after: string, draftLength = 0): string | undefined {
+  if (draftLength) {
+    before = redact(before)
+    after = redact(after)
+    if (before.length < draftLength || !after.startsWith(before.slice(0, draftLength))) return
+    before = before.slice(draftLength)
+    after = after.slice(draftLength)
+  }
   const clean = (value: string) => Array.from(redact(value)
     .replace(/(?:[a-z]:[\\/]|\/(?:Users|home)\/|~\/)[^\r\n]*/gi, '[REDACTED_PATH]'))
   const a = clean(before)
@@ -92,6 +85,8 @@ export function evidence(events: readonly FeedbackEvent[]) {
 
 // A project batch may only promote general expression habits to the profile.
 function generalStyle(rule: string) {
+  // Allow short length preferences, never promote long numeric identifiers.
+  if (normalized(rule).replace(/\D/g, '').length > 3) return false
   if (!/中文|英文|简洁|简短|语气|措辞|精炼|简明|简要|礼貌|语言|先确认|先给方案|修改前确认|\b(?:chinese|english|concise|brief|tone|polite|short|language|conciseness|plan)\b/i.test(rule)) return false
   // Reject unknown project vocabulary rather than copying arbitrary snippets to other workspaces.
   const rest = normalized(rule)
@@ -120,6 +115,13 @@ export function mergeCards(cards: MemoryCard[], scope: Scope, result: Distillati
     if (prior && !editable.has(prior.id)) continue
     const card: MemoryCard = {
       ...p, id: prior?.id ?? p.id, source: 'feedback', enabled: true, updatedAt, non_authorizing: true,
+    }
+    // Global IDs return to B3 in other projects. Never promote a model-supplied slug or free-form evidence.
+    if (scope === 'global') {
+      card.id = prior?.id ?? crypto.randomUUID()
+      card.rationale = /\p{Script=Han}/u.test(p.rule)
+        ? `来自 ${p.evidence_count} 次相似的表达方式改写`
+        : `Based on ${p.evidence_count} similar style edits`
     }
     if (prior) next[next.indexOf(prior)] = card
     else next.push(card)

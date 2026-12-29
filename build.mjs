@@ -14,9 +14,11 @@ await build({
 
 // Keep CommonJS bindings inside the factory. DSH supplies require and its React.
 // Pin classic JSX transform so future .tsx files use React.createElement and never pull react/jsx-runtime.
-await build({
+const client = await build({
   ...shared,
   entryPoints: ['src/client/index.ts'],
+  define: { __NEXTCUE_VERSION__: JSON.stringify(manifest.version) },
+  metafile: true,
   outfile: manifest.exports['./client'],
   platform: 'browser',
   format: 'cjs',
@@ -31,3 +33,7 @@ await build({
   },
   footer: { js: 'return module.exports;\n  }\n});' },
 })
+
+for (const path of Object.keys(client.metafile.inputs)) {
+  if (!/^src\/.+\.tsx?$/.test(path)) throw new Error('Unexpected Client input: ' + path)
+}

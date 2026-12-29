@@ -151,6 +151,7 @@ export class NextMessageOverlayController {
   private budgetPausedLocalDate: string | null = null
   private budgetDateTimer: ReturnType<typeof setInterval> | null = null
   private budgetRecheckInFlight: Promise<boolean> | null = null
+  private auxiliary = new AbortController()
 
   private disposed = false
 
@@ -370,7 +371,7 @@ export class NextMessageOverlayController {
       action: 'shown',
     }
     const recordedPromise = this.api
-      .feedback(payload)
+      .feedback(payload, this.auxiliary.signal)
       .then(res => Boolean(res.ok && res.data.recorded), () => false)
     group.shownRecorded = recordedPromise
     group.queue = group.queue.then(() => recordedPromise.then(() => {}))
@@ -390,10 +391,11 @@ export class NextMessageOverlayController {
       action,
     }
     const shownRecorded = group.shownRecorded
+    const { signal } = this.auxiliary
     group.queue = group.queue.then(async () => {
       const recorded = await shownRecorded
-      if (!recorded) return
-      await this.api.feedback(payload).catch(() => {})
+      if (!recorded || signal.aborted) return
+      await this.api.feedback(payload, signal).catch(() => {})
     })
   }
 
@@ -430,9 +432,21 @@ export class NextMessageOverlayController {
   }
 
   handlePolicyInvalidation(): void {
+    this.auxiliary.abort()
+    this.auxiliary = new AbortController()
+    this.budgetRecheckInFlight = null
     this.abortRunningAnchorRequest()
     this.liveAnchor = null
     this.lastRequestedDraftNorm = null
+    const config = this.store.getSnapshot().settings?.config
+    if (this.prediction.state === 'BudgetPaused' && (!config?.line.enabled || !config.privacy.permissions.sessionContext)) {
+      this.clearBudgetDateTimer()
+      this.budgetPausedLocalDate = null
+      this.prediction = { state: 'Idle' }
+      this.statusNotice = null
+      this.emit()
+      return
+    }
     if (this.prediction.state === 'BudgetPaused') {
       this.invalidate('Idle', false)
       void this.recheckBudgetRecovery()
@@ -446,6 +460,9 @@ export class NextMessageOverlayController {
   }
 
   handleSessionChanged(): void {
+    this.auxiliary.abort()
+    this.auxiliary = new AbortController()
+    this.budgetRecheckInFlight = null
     this.abortRunningAnchorRequest()
     this.liveAnchor = null
     this.hasObservedInitialRunning = false
@@ -521,8 +538,9 @@ export class NextMessageOverlayController {
       return this.budgetRecheckInFlight
     }
     const run = (async (): Promise<boolean> => {
-      const res = await this.api.stats('read')
-      if (this.disposed || this.prediction.state !== 'BudgetPaused') return false
+      const { signal } = this.auxiliary
+      const res = await this.api.stats('read', signal)
+      if (signal.aborted || this.disposed || this.prediction.state !== 'BudgetPaused') return false
       if (!res.ok) return false
       if (res.data.day.budget !== 'paused' && res.data.month.budget !== 'paused') {
         this.budgetPausedLocalDate = null
@@ -828,7 +846,7 @@ export class NextMessageOverlayController {
       return
     }
 
-    if (this.prediction.state === 'Debouncing') {
+    if (this.transientAnchorController || this.prediction.state === 'Debouncing') {
       const env = this.getEnv()
       if (!env.isEditorFocused() || !this.isSelectionAtEnd(env)) {
         this.invalidate('Idle', false)
@@ -1020,11 +1038,9 @@ export class NextMessageOverlayController {
 
     // Request a manual-only latest_completed anchor and track its AbortController in transientAnchorController
     // so blur / session switch / editor replacement / unmount aborts it immediately.
-    this.generation += 1
+    const editor = env.getEditorIdentity()
+    this.invalidate()
     const gen = this.generation
-    this.clearDebounceTimer()
-    this.abortTransientAnchorRequest()
-    this.abortPredictionGuard()
 
     const anchorAbort = new AbortController()
     this.transientAnchorController = anchorAbort
@@ -1051,6 +1067,9 @@ export class NextMessageOverlayController {
     if (
       !freshSettings ||
       freshSettings.policyRev !== turnRes.data.policyRev ||
+      freshSettings.policyRev !== settings.policyRev ||
+      freshEnv.draftRev !== env.draftRev ||
+      !freshEnv.isSameEditor(editor) ||
       freshEnv.sessionId !== env.sessionId ||
       freshEnv.running ||
       !this.isNextMessagePolicyEligible(freshSettings.config) ||
@@ -1098,14 +1117,8 @@ export class NextMessageOverlayController {
     const initialPolicyRev = settings.policyRev
     const initialSessionId = env.sessionId
 
-    this.generation += 1
+    this.invalidate()
     const gen = this.generation
-    this.clearDebounceTimer()
-    this.abortTransientAnchorRequest()
-    this.pendingSelfInsert = null
-    this.compositionPendingIgnore = null
-    this.abortPredictionGuard()
-
     const anchorAbort = new AbortController()
     this.transientAnchorController = anchorAbort
     const turnRes = await this.api.requestTurn(
@@ -1465,9 +1478,14 @@ export class NextMessageOverlayController {
     return null
   }
 
+  canUsePreview(): boolean {
+    const active = this.getActivePreview()
+    return !!active && !this.pendingSelfInsert && !!this.verifyAcceptanceGuard(active.guard)
+  }
+
   cycleCandidate(delta: 1 | -1): boolean {
     const active = this.getActivePreview()
-    if (!active || active.preview.candidates.length <= 1) return false
+    if (!active || active.preview.candidates.length <= 1 || !this.canUsePreview()) return false
     const { guard, preview } = active
     const idx = preview.candidates.findIndex(c => c.index === preview.selectedIndex)
     const currentPos = idx >= 0 ? idx : 0
@@ -1734,6 +1752,10 @@ export class NextMessageOverlayController {
 
   dispose(): void {
     this.disposed = true
+    this.auxiliary.abort()
+    this.activeFeedbackGroup = null
+    this.lastObservedDraft = null
+    this.lastRequestedDraftNorm = null
     this.clearBudgetDateTimer()
     this.abortRunningAnchorRequest()
     this.generation += 1
@@ -1747,5 +1769,6 @@ export class NextMessageOverlayController {
     this.budgetPausedLocalDate = null
     this.liveAnchor = null
     this.listeners.clear()
+    this.emit()
   }
 }

@@ -15,7 +15,7 @@ import type {
   ShortcutAction,
   Statistics,
 } from '../shared/contracts.ts'
-import type { NextCueClientApi } from './api.ts'
+import { waitForRetry, type ApiResult, type NextCueClientApi } from './api.ts'
 import type { PluginConflictMonitor } from './conflicts.ts'
 import type {
   LocaleTranslate,
@@ -43,7 +43,7 @@ import {
   validateManualRuleInput,
   type BudgetFormValues,
 } from './settings-helpers.ts'
-import type { NextCueClientStore } from './store.ts'
+import type { ClientStoreSnapshot, NextCueClientStore } from './store.ts'
 
 type BannerState =
   | { readonly kind: 'info'; readonly text: string }
@@ -138,10 +138,20 @@ export function createSettingsView(
   services?: SettingsViewServices,
 ) {
   return function NextCueSettingsView(props: SettingsSectionStandardProps) {
+    const storeSnap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
+    // A different session must not inherit the previous project's cards, checkboxes or pending edits.
+    return <SettingsPanel key={JSON.stringify(storeSnap.lastActiveSessionId)} {...props} storeSnap={storeSnap} />
+  }
+
+  function SettingsPanel(props: SettingsSectionStandardProps & { storeSnap: ClientStoreSnapshot }) {
+    const { storeSnap } = props
     const t = props.t ?? fallbackTranslator ?? createFallbackTranslator()
     const conflictMonitor = services?.conflictMonitor
 
-    const [storeSnap, setStoreSnap] = React.useState(() => store.getSnapshot())
+    const view = React.useRef<AbortController | null>(null)
+    const memoryRead = React.useRef(0)
+    const statsRead = React.useRef(0)
+    const modelRead = React.useRef(0)
     const [conflictSnap, setConflictSnap] = React.useState(() =>
       conflictMonitor ? conflictMonitor.getSnapshot() : null,
     )
@@ -213,32 +223,32 @@ export function createSettingsView(
     // Privacy history allowlist selection state
     const [selectedHistoryIds, setSelectedHistoryIds] = React.useState<string[]>([])
 
-    React.useEffect(() => {
-      const unsubStore = store.subscribe(() => {
-        setStoreSnap(store.getSnapshot())
-      })
+    React.useLayoutEffect(() => {
+      const controller = new AbortController()
+      view.current = controller
       const unsubConflict = conflictMonitor
         ? conflictMonitor.subscribe(() => {
             setConflictSnap(conflictMonitor.getSnapshot())
           })
         : () => {}
       return () => {
-        unsubStore()
+        controller.abort()
         unsubConflict()
       }
     }, [conflictMonitor])
 
     const readWithTransientRetry = React.useCallback(
       async <T,>(
-        readFn: () => Promise<import('./api.ts').ApiResult<T>>,
-      ): Promise<import('./api.ts').ApiResult<T>> => {
-        let res = await readFn()
+        readFn: (signal: AbortSignal) => Promise<ApiResult<T>>,
+      ): Promise<ApiResult<T>> => {
+        const { signal } = view.current!
+        let res = await readFn(signal)
         if (
           !res.ok &&
           (res.status === 409 || res.status === 503 || res.failure?.code === 'stale')
         ) {
-          await new Promise<void>(resolve => setTimeout(resolve, 140))
-          res = await readFn()
+          await waitForRetry(140, signal)
+          if (!signal.aborted) res = await readFn(signal)
         }
         return res
       },
@@ -247,14 +257,18 @@ export function createSettingsView(
 
     const refreshMemory = React.useCallback(
       async (sessionId?: string | null) => {
+        const run = ++memoryRead.current
+        const { signal } = view.current!
+        if (signal.aborted) return
         const sid = sessionId ?? store.getSnapshot().lastActiveSessionId
         const [globalRes, projectRes] = await Promise.all([
-          readWithTransientRetry(() => api.memory({ op: 'read', scope: 'global' })),
+          readWithTransientRetry(s => api.memory({ op: 'read', scope: 'global' }, s)),
           sid
-            ? readWithTransientRetry(() => api.memory({ op: 'read', scope: 'project', sessionId: sid }))
+            ? readWithTransientRetry(s => api.memory({ op: 'read', scope: 'project', sessionId: sid }, s))
             : Promise.resolve(null),
         ])
 
+        if (signal.aborted || memoryRead.current !== run || sid !== store.getSnapshot().lastActiveSessionId) return
         if (globalRes.ok) {
           setGlobalMemory({
             status: 'ready',
@@ -302,8 +316,12 @@ export function createSettingsView(
     )
 
     const refreshStats = React.useCallback(async () => {
+      const run = ++statsRead.current
+      const { signal } = view.current!
+      if (signal.aborted) return
       setStatsState(prev => ({ ...prev, loading: true, error: false }))
-      const res = await readWithTransientRetry(() => api.stats('read'))
+      const res = await readWithTransientRetry(s => api.stats('read', s))
+      if (signal.aborted || statsRead.current !== run) return
       if (res.ok) {
         setStatsState({ loading: false, data: res.data, error: false })
       } else {
@@ -312,15 +330,19 @@ export function createSettingsView(
     }, [api, readWithTransientRetry])
 
     const loadAll = React.useCallback(async () => {
+      const run = ++modelRead.current
+      const { signal } = view.current!
+      if (signal.aborted) return
       const sid = store.getSnapshot().lastActiveSessionId ?? undefined
-      setModelsState(prev => ({ ...prev, loading: true, error: false }))
+      setModelsState({ current: null, choices: [], loading: true, error: false })
+      void conflictMonitor?.refresh().catch(() => {})
       const [, modelsRes] = await Promise.all([
         store.refreshSettings(true),
-        readWithTransientRetry(() => api.fetchModels(sid)),
+        readWithTransientRetry(s => api.fetchModels(sid, s)),
         refreshMemory(sid),
         refreshStats(),
-        conflictMonitor ? conflictMonitor.refresh().catch(() => null) : Promise.resolve(null),
       ])
+      if (signal.aborted || modelRead.current !== run) return
       if (modelsRes.ok) {
         setModelsState({
           loading: false,
@@ -430,7 +452,7 @@ export function createSettingsView(
       setBanner(null)
       try {
         const nextLine: LineConfig = { ...config.line, ...patch }
-        const res = await store.writeSection('line', nextLine)
+        const res = await store.writeSection('line', nextLine, settings?.policyRev)
         if (!res.ok) {
           reportWriteFailure(res.stale, res.failure?.code)
           return false
@@ -450,7 +472,7 @@ export function createSettingsView(
       setBusy(true)
       setBanner(null)
       try {
-        const res = await store.writeSection('local', nextLocal)
+        const res = await store.writeSection('local', nextLocal, settings?.policyRev)
         if (!res.ok) {
           reportWriteFailure(res.stale, res.failure?.code)
           return false
@@ -476,7 +498,7 @@ export function createSettingsView(
       setBusy(true)
       setBanner(null)
       try {
-        const res = await store.writeSection('privacy', nextPrivacy)
+        const res = await store.writeSection('privacy', nextPrivacy, settings?.policyRev)
         if (!res.ok) {
           reportWriteFailure(res.stale, res.failure?.code)
           return false
@@ -660,18 +682,22 @@ export function createSettingsView(
       }
     }
 
+    const mutateMemory = (request: Parameters<NextCueClientApi['memory']>[0]) =>
+      api.memory(request, view.current!.signal)
+
     const runMemoryMutation = async (
       scope: MemoryScopeTab | 'all',
       execute: (policyRev: string) => ReturnType<NextCueClientApi['memory']>,
       successText?: string,
     ): Promise<boolean> => {
-      const currentSettings = store.getSnapshot().settings
-      if (!currentSettings || busy) return false
+      const { signal } = view.current!
+      if (!settings || busy || signal.aborted || store.getSnapshot().lastActiveSessionId !== activeSessionId) return false
       setBusy(true)
       setBanner(null)
       setMemoryError(null)
       try {
-        const res = await execute(currentSettings.policyRev)
+        const res = await execute(settings.policyRev)
+        if (signal.aborted) return false
         if (!res.ok) {
           if (res.failure?.code === 'stale') {
             await loadAll()
@@ -681,6 +707,11 @@ export function createSettingsView(
           }
           return false
         }
+        if (store.getSnapshot().settings?.policyRev !== settings.policyRev) {
+          await loadAll()
+          return true
+        }
+        memoryRead.current++
         if (scope === 'all') {
           store.syncPolicyRev(res.data.policyRev)
           setGlobalMemory({
@@ -716,7 +747,7 @@ export function createSettingsView(
       }
       const ok = await runMemoryMutation(memoryTab, policyRev =>
         memoryTab === 'project' && activeSessionId
-          ? api.memory({
+          ? mutateMemory({
               op: 'save',
               scope: 'project',
               sessionId: activeSessionId,
@@ -724,7 +755,7 @@ export function createSettingsView(
               rule: validation.rule,
               enabled: true,
             })
-          : api.memory({
+          : mutateMemory({
               op: 'save',
               scope: 'global',
               policyRev,
@@ -742,7 +773,7 @@ export function createSettingsView(
       if (card.scope === 'project' && !activeSessionId) return
       await runMemoryMutation(card.scope, policyRev =>
         card.scope === 'project' && activeSessionId
-          ? api.memory({
+          ? mutateMemory({
               op: 'save',
               scope: 'project',
               sessionId: activeSessionId,
@@ -751,7 +782,7 @@ export function createSettingsView(
               rule: card.rule,
               enabled,
             })
-          : api.memory({
+          : mutateMemory({
               op: 'save',
               scope: 'global',
               policyRev,
@@ -778,7 +809,7 @@ export function createSettingsView(
       }
       const ok = await runMemoryMutation(card.scope, policyRev =>
         card.scope === 'project' && activeSessionId
-          ? api.memory({
+          ? mutateMemory({
               op: 'save',
               scope: 'project',
               sessionId: activeSessionId,
@@ -787,7 +818,7 @@ export function createSettingsView(
               rule: validation.rule,
               enabled: card.enabled,
             })
-          : api.memory({
+          : mutateMemory({
               op: 'save',
               scope: 'global',
               policyRev,
@@ -811,14 +842,14 @@ export function createSettingsView(
       }
       await runMemoryMutation(card.scope, policyRev =>
         card.scope === 'project' && activeSessionId
-          ? api.memory({
+          ? mutateMemory({
               op: 'delete',
               scope: 'project',
               sessionId: activeSessionId,
               policyRev,
               id: card.id,
             })
-          : api.memory({
+          : mutateMemory({
               op: 'delete',
               scope: 'global',
               policyRev,
@@ -856,15 +887,15 @@ export function createSettingsView(
       setConfirmClear(null)
       await runMemoryMutation(memoryTab, policyRev =>
         memoryTab === 'project' && activeSessionId
-          ? api.memory({ op: 'clear', scope: 'project', sessionId: activeSessionId, policyRev })
-          : api.memory({ op: 'clear', scope: 'global', policyRev }),
+          ? mutateMemory({ op: 'clear', scope: 'project', sessionId: activeSessionId, policyRev })
+          : mutateMemory({ op: 'clear', scope: 'global', policyRev }),
       )
     }
 
     const handleClearAllMemory = async () => {
       if (!config || busy) return
       setConfirmClear(null)
-      await runMemoryMutation('all', policyRev => api.memory({ op: 'clear_all', policyRev }))
+      await runMemoryMutation('all', policyRev => mutateMemory({ op: 'clear_all', policyRev }))
     }
 
     // Section 4: Shortcuts handlers
@@ -973,11 +1004,12 @@ export function createSettingsView(
       setBusy(true)
       setBanner(null)
       try {
-        const res = await api.stats('clear')
+        const res = await api.stats('clear', view.current!.signal)
         if (!res.ok) {
           reportWriteFailure(false, res.failure?.code)
           return
         }
+        statsRead.current++
         setStatsState({ loading: false, data: res.data, error: false })
         setBanner({ kind: 'info', text: t('usage.statsClear.done') })
       } finally {
@@ -1028,7 +1060,7 @@ export function createSettingsView(
       await runMemoryMutation(
         'project',
         policyRev =>
-          api.memory({
+          mutateMemory({
             op: 'authorize_history',
             policyRev,
             sessionId: activeSessionId,
@@ -1667,6 +1699,7 @@ export function createSettingsView(
                     data-nextcue-memory-tab="global"
                     onClick={() => {
                       setMemoryTab('global')
+                      setNewRuleText('')
                       setMemoryError(null)
                       setEditingCardId(null)
                       setConfirmClear(null)
@@ -1682,6 +1715,7 @@ export function createSettingsView(
                     data-nextcue-memory-tab="project"
                     onClick={() => {
                       setMemoryTab('project')
+                      setNewRuleText('')
                       setMemoryError(null)
                       setEditingCardId(null)
                       setConfirmClear(null)
@@ -1792,7 +1826,7 @@ export function createSettingsView(
 
                   {currentMemoryState.status === 'loading' ? (
                     <span className="nextcue-row-desc">{t('memory.loading')}</span>
-                  ) : currentMemoryState.cards.length === 0 ? (
+                  ) : isStrictMode || currentMemoryState.cards.length === 0 ? (
                     !isStrictMode && (
                       <div className="nextcue-inline-info" data-nextcue-memory-empty="true">
                         {t('memory.empty')}

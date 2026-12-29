@@ -1,10 +1,12 @@
 import { Refusal, reject } from './http.ts'
 import type { Session } from './dsh.ts'
+import { LIMITS } from '../shared/constants.ts'
 
 export type Job = {
   controller: AbortController
   session: Session | undefined
   viewId: string | undefined
+  bind(session: Session | undefined, viewId?: string, replace?: boolean, timeout?: number): void
   close(): void
 }
 
@@ -19,22 +21,29 @@ export function createRequests() {
     }
   }
 
-  async function run(
-    request: Request, timeout: number, session: Session | undefined, viewId: string | undefined,
-    work: (job: Job) => Promise<Response>,
-  ) {
+  async function run(request: Request, work: (job: Job) => Promise<Response>) {
     if (request.signal.aborted) reject('stale')
-    if (viewId && [...jobs].some(job => job.viewId === viewId && !job.controller.signal.aborted)) reject('stale')
     const controller = new AbortController()
     const { signal } = controller
     const disconnected = () => controller.abort(new Refusal({ code: 'stale' }))
-    const timer = setTimeout(() => controller.abort(new Refusal({ code: 'timeout' })), timeout)
+    const expire = () => controller.abort(new Refusal({ code: 'timeout' }))
+    const timer = setTimeout(expire, LIMITS.timeoutMs)
+    let shorter: ReturnType<typeof setTimeout> | undefined
     request.signal.addEventListener('abort', disconnected, { once: true })
 
     const job: Job = {
-      controller, session, viewId,
+      controller, session: undefined, viewId: undefined,
+      bind(session, viewId, replace, timeout) {
+        signal.throwIfAborted()
+        if (viewId && replace) cancel(undefined, viewId)
+        if (viewId && [...jobs].some(other => other.viewId === viewId && !other.controller.signal.aborted)) reject('stale')
+        job.session = session
+        job.viewId = viewId
+        if (timeout && timeout < LIMITS.timeoutMs) shorter = setTimeout(expire, timeout)
+      },
       close() {
         clearTimeout(timer)
+        clearTimeout(shorter)
         signal.removeEventListener('abort', abort)
         request.signal.removeEventListener('abort', disconnected)
         jobs.delete(job)

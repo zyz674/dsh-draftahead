@@ -112,6 +112,24 @@ test('shown deduplicates groups, four disjoint outcomes, unconfirmed sends and a
   assert.match(recorded[1].redactedDiff, /先确认/)
 })
 
+test('a replay cannot register its second candidate or claim an in-flight shown record', async () => {
+  const session = { id: 's', seq: 8 }
+  const key = { requestId: 'r', viewId: 'v', sessionId: 's', turnId: 't', draftRev: 1, policyRev: 'p' }
+  const write = Promise.withResolvers()
+  const tracker = createTracker(assert.fail, () => write.promise)
+  const show = () => tracker.report({ ...key, action: 'shown', index: 0 }, session, 'a')
+  tracker.register(key, session, 'a', true)('original')
+  const pending = show()
+  assert.equal(show(), false)
+  const replay = tracker.register(key, session, 'a', true)
+  replay('first')
+  replay('second')
+  write.resolve(true)
+  assert.equal(await pending, false)
+  assert.equal(await show(), false)
+  assert.equal(tracker.summary().pending, 0)
+})
+
 test('exact feedback route binds each field and index to issued frames, including replay and continuation whitespace', async t => {
   const f = await setup(t, { feedbackToModel: false })
   f.state.stream = async function *() { yield delta('{"c":" next"}\n{"c":" alternate"}\n'); yield stop }
@@ -152,6 +170,19 @@ test('exact feedback route binds each field and index to issued frames, includin
   assert.match(disk.feedback[2].redactedDiff, /先分析.*REDACTED_SECRET/)
   assert.doesNotMatch(JSON.stringify(disk), /check the|sk-veryprivate|not user/)
   assert.deepEqual(disk.cards, [])
+})
+
+test('a rewritten unsent draft prefix cannot be stored as removed text or used in a future B3 batch', async t => {
+  const f = await setup(t)
+  const { report } = await issue(f, '草稿里的私密原文')
+  await report('shown')
+  await report('accept')
+  f.append('user/message', message('最终版本 AWS_SECRET_ACCESS_KEY=privateExample'))
+  await read(f)
+  const disk = await data(f)
+  assert.equal(disk.feedback[0].outcome, 'accepted_edited')
+  assert.equal(disk.feedback[0].redactedDiff, undefined)
+  assert.doesNotMatch(JSON.stringify(disk), /草稿里的私密原文|最终版本|privateExample/)
 })
 
 test('without feedbackLearning or when paused, no feedback events or plaintext reach disk', async t => {
@@ -223,6 +254,11 @@ async function setRequestLimit(f, requests) {
 
 async function prime(t, response = result, limit) {
   const f = await setup(t)
+  const prepare = f.ctx.llm.prepareCall
+  f.ctx.llm.prepareCall = async (...args) => {
+    const call = await prepare(...args)
+    return { ...call, config: { ...call.config, tools: [{}], toolHistory: [], apiKey: 'sk-private' } }
+  }
   if (limit) await setRequestLimit(f, limit)
   const entered = Promise.withResolvers()
   const gate = Promise.withResolvers()
@@ -250,6 +286,9 @@ async function prime(t, response = result, limit) {
 test('three repeated substantial changes trigger one independent authorized idle B3, with no chat mutation', async t => {
   const { f, gate, call } = await prime(t)
   assert.equal(call.reasoningEffort, 'off')
+  for (const options of f.state.calls) {
+    assert.deepEqual(Object.keys(options).sort(), ['maxTokens', 'messages', 'model', 'provider', 'reasoningEffort', 'signal', 'system'])
+  }
   assert.equal(call.signal, f.state.prepared.at(-1).signal)
   assert.equal(f.events.length, 16)
   const before = await f.read()
@@ -305,7 +344,7 @@ test('reserving the last prediction cancels an in-flight B3 without charging or 
 })
 
 for (const action of ['pause', 'revoke', 'revoke feedback', 'save', 'clear', 'clear_all', 'dispose session', 'unload',
-  'timeout', 'workspace drift']) {
+  'timeout', 'workspace drift', 'a complete intervening turn']) {
   test('late B3 result cannot resurrect cards after ' + action, async t => {
     const { f, gate, call } = await prime(t)
     const s = await f.read()
@@ -324,6 +363,11 @@ for (const action of ['pause', 'revoke', 'revoke feedback', 'save', 'clear', 'cl
     if (action === 'dispose session') f.listeners.get('session/disposed')(f.session)
     if (action === 'unload') await f.dispose()
     if (action === 'timeout') t.mock.timers.tick(5000)
+    if (action === 'a complete intervening turn') {
+      f.start(5)
+      f.end(5)
+      assert.equal((await f.read()).policyRev, s.policyRev)
+    }
     if (action === 'workspace drift') f.state.workspace = { id: 'projectB' }
     else assert.equal(call.signal.aborted, true)
     gate.resolve()
@@ -353,8 +397,10 @@ test('interleaved project feedback never combines thresholds or leaks foreign ru
     if (options.system.includes('preference distiller')) {
       entered.resolve(options)
       yield delta(JSON.stringify({ ...result, upserts: [
-        proposal, { ...proposal, scope: 'global', id: 'tone', rule: '中文简洁表达' },
+        proposal, { ...proposal, scope: 'global', id: 'projectA_internal', rule: '中文简洁表达',
+          rationale: '项目甲的内部讨论片段' },
         { ...proposal, scope: 'global', id: 'leak', rule: '用中文说明项目的 Vitest 测试' },
+        { ...proposal, scope: 'global', id: 'digits', rule: '简短回复 12345678901' },
       ] }))
     } else yield suggestion
     yield stop
@@ -382,7 +428,15 @@ test('interleaved project feedback never combines thresholds or leaks foreign ru
   await settled(f, m => m.cards.length === 2)
   f.state.workspace = b
   assert.deepEqual((await read(f)).cards.map(c => c.rule), ['其他项目：Python'])
-  assert.deepEqual((await ok(f.post('memory', { op: 'read', scope: 'global' }))).cards.map(c => c.rule), ['中文简洁表达'])
+  const { cards } = await ok(f.post('memory', { op: 'read', scope: 'global' }))
+  assert.deepEqual(cards.map(c => c.rule), ['中文简洁表达'])
+  assert.doesNotMatch(JSON.stringify(cards), /projectA_internal|项目甲|12345678901/)
+  const next = buildB3('another', cards, [], 6000)
+  assert.match(next.text, /中文简洁表达/)
+  assert.doesNotMatch(next.text, /projectA_internal|项目甲|12345678901/)
+  const update = { ...proposal, id: cards[0].id, scope: 'global', rule: '使用简短中文' }
+  const updated = mergeCards(cards, 'global', { upserts: [update], deprecate_ids: [] }, 15, 3, 'now', cards)
+  assert.deepEqual(updated.map(c => [c.id, c.rule]), [[update.id, update.rule]])
 })
 
 test('local-only feedback, unapproved provider and unconfirmed reasoning do not send B3', async t => {

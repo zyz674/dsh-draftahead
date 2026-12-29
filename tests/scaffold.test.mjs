@@ -17,6 +17,11 @@ test('package resolves the Host and registers one Client factory using host Reac
   const buildScript = await readFile(new URL('../build.mjs', import.meta.url), 'utf8')
   assert.match(buildScript, /jsx:\s*['"]transform['"]/)
   const script = await readFile(new URL(import.meta.resolve('dsh-nextcue/client')), 'utf8')
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  const version = script.match(/var NEXTCUE_VERSION = (.+);/)[1]
+  assert.equal(runInNewContext(version), pkg.version)
+  assert.doesNotMatch(script, /__NEXTCUE_VERSION__|package\.json|devDependencies|node_modules\//)
+  assert.equal(script.match(/require\("react"\)/g)?.length, 1)
   assert.match(script, /const exports = module\.exports;/)
   assert.equal(script.includes('react/jsx-runtime'), false)
   assert.equal(script.includes('zod'), false)

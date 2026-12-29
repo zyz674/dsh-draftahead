@@ -29,6 +29,9 @@ test('redact all five secret classes before clipping, including multiline and in
     '-----BEGIN RSA PRIVATE KEY-----\npartial',
     'postgres://user:pass@host/db', 'mysql://user:pass@db', 'mongodb+srv://u:p%40ss@db', 'redis://:pass@cache',
     'API_KEY=hidden', 'SECRET = "some value"', 'TOKEN=secret', 'PASSWORD=123', 'PRIVATE_KEY=abc', 'GH_TOKEN=abc',
+    'AWS_SECRET_ACCESS_KEY=example', 'APIKEY=example', 'DB_PASSWD=secret', 'DATABASE_URL=amqp://a:secret@host',
+    'https://user:password@example.org', 'amqps://worker:abc@broker/queue', 'ghs_privateExample',
+    'OPENAI_API_KEY="first\nsecond"', 'SECRET=\'unterminated\nexample',
   ]
   for (const value of secrets) assert.equal(redact(value), '[REDACTED_SECRET]', value)
   const mixed = '密钥sk-demo\nCookie: secret\nexport API_KEY=hidden\n普通文本'

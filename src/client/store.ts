@@ -8,7 +8,7 @@ import type {
   RouteFailureCode,
   SettingsSnapshot,
 } from '../shared/contracts.ts'
-import type { ApiResult, NextCueClientApi } from './api.ts'
+import { waitForRetry, type ApiResult, type NextCueClientApi } from './api.ts'
 
 export type WriteOutcome =
   | { readonly ok: true; readonly snapshot: SettingsSnapshot; readonly recoveredFromReload?: boolean }
@@ -55,6 +55,8 @@ export class NextCueClientStore {
   private readonly listeners = new Set<() => void>()
   private readonly invalidationListeners = new Set<() => void>()
   private pendingRead: Promise<ApiResult<SettingsSnapshot>> | null = null
+  private readController: AbortController | null = null
+  private readonly lifetime = new AbortController()
   private disposed = false
   private snapshotCache: ClientStoreSnapshot
 
@@ -86,6 +88,7 @@ export class NextCueClientStore {
 
   private broadcastInvalidation(): void {
     this.settingsRevision += 1
+    this.snapshotCache = this.buildSnapshot()
     for (const listener of [...this.invalidationListeners]) {
       try {
         listener()
@@ -137,10 +140,10 @@ export class NextCueClientStore {
     }
   }
 
-  /** Returns true if this (sessionId, code, route) has NOT been shown yet and marks it shown. */
+  /** Suppress new notices on saturation rather than repeating an evicted one. */
   claimRouteNotice(sessionId: string, code: RouteFailureCode, route: ModelRef): boolean {
     const key = routeNoticeKey(sessionId, code, route)
-    if (this.shownRouteNotices.has(key)) return false
+    if (this.shownRouteNotices.has(key) || this.shownRouteNotices.size >= 256) return false
     this.shownRouteNotices.add(key)
     return true
   }
@@ -151,7 +154,7 @@ export class NextCueClientStore {
 
   /** Returns true at most once per session until budget changes or pause clears. */
   claimBudgetNotice(sessionId: string): boolean {
-    if (this.shownBudgetNotices.has(sessionId)) return false
+    if (this.shownBudgetNotices.has(sessionId) || this.shownBudgetNotices.size >= 256) return false
     this.shownBudgetNotices.add(sessionId)
     return true
   }
@@ -163,6 +166,7 @@ export class NextCueClientStore {
   /** Synchronize a rotated policyRev returned by /memory mutations so follow-up writes stay current. */
   syncPolicyRev(nextPolicyRev: string): void {
     if (this.disposed || !this.settings || this.settings.policyRev === nextPolicyRev) return
+    this.cancelRead()
     this.settings = {
       ...this.settings,
       policyRev: nextPolicyRev,
@@ -171,23 +175,33 @@ export class NextCueClientStore {
     this.emit()
   }
 
+  private cancelRead(): void {
+    this.readController?.abort()
+    this.readController = null
+    this.pendingRead = null
+    this.loading = false
+  }
+
   async refreshSettings(force = false): Promise<ApiResult<SettingsSnapshot>> {
     if (this.disposed) return { ok: false, status: 0, failure: null, aborted: true }
     if (!force && this.pendingRead) return this.pendingRead
 
+    this.cancelRead()
+    const controller = new AbortController()
+    this.readController = controller
     this.loading = true
-    this.emit()
-
-    const run = this.api.readSettings().then(result => {
-      if (this.pendingRead === run) this.pendingRead = null
-      if (this.disposed) return result
+    const run = this.api.readSettings(controller.signal).then(result => {
+      if (controller.signal.aborted) return { ok: false, status: 0, failure: null, aborted: true } as const
+      this.pendingRead = null
+      this.readController = null
       this.loading = false
       if (result.ok) {
         const changed = this.settings?.policyRev !== result.data.policyRev
         const budgetChanged =
           JSON.stringify(this.settings?.config.local.budget ?? null) !==
           JSON.stringify(result.data.config.local.budget ?? null)
-        this.settings = result.data
+        // Focus revalidation with the same policy must not reset an unsaved settings form.
+        if (changed || this.settings?.canEditLine !== result.data.canEditLine) this.settings = result.data
         this.error = null
         if (budgetChanged) {
           this.resetBudgetNotices()
@@ -203,6 +217,7 @@ export class NextCueClientStore {
     })
 
     this.pendingRead = run
+    this.emit()
     return run
   }
 
@@ -226,11 +241,12 @@ export class NextCueClientStore {
       policyRev: rev,
       section,
       value,
-    } as Extract<Parameters<NextCueClientApi['writeSettings']>[0], { op: 'write' }>)
+    } as Extract<Parameters<NextCueClientApi['writeSettings']>[0], { op: 'write' }>, this.lifetime.signal)
 
     if (this.disposed) return { ok: false, failure: null }
 
     if (result.ok) {
+      this.cancelRead()
       this.settings = result.data
       this.error = null
       this.resetRouteNotices()
@@ -262,7 +278,7 @@ export class NextCueClientStore {
     // A Cordis Loader reload can briefly return 503 unavailable while the scope remounts.
     let attempt = await this.refreshSettings(true)
     if (!attempt.ok && (attempt.status === 503 || attempt.status === 404)) {
-      await new Promise<void>(resolve => setTimeout(resolve, 150))
+      await waitForRetry(150, this.lifetime.signal)
       if (!this.disposed) {
         attempt = await this.refreshSettings(true)
       }
@@ -319,8 +335,12 @@ export class NextCueClientStore {
 
   dispose(): void {
     this.disposed = true
+    this.lifetime.abort()
+    this.cancelRead()
+    this.settings = null
     this.activeOverlays.clear()
     this.lastActiveSessionId = null
+    this.snapshotCache = this.buildSnapshot()
     this.shownRouteNotices.clear()
     this.shownBudgetNotices.clear()
     this.broadcastInvalidation()

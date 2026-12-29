@@ -107,7 +107,11 @@ export async function prepare(ctx: Host, route: ModelRef, privacy: NextCueConfig
     if (!confirmed || call.config.reasoningEffort !== effort) {
       throw new Refusal({ code: 'reasoning_unconfirmed', route })
     }
-    return { call, inputTokens: input }
+    // Keep the adapter's receiver but only forward the controls verified above.
+    const config = { provider: target.provider, model: target.model, maxTokens: output,
+      ...controls.temperature !== undefined && { temperature: controls.temperature },
+      ...effort !== undefined && { reasoningEffort: effort } }
+    return { call: { config, stream: call.stream.bind(call) }, inputTokens: input }
   }
 
   try {

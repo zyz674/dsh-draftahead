@@ -1,8 +1,30 @@
 {
   "name": "dsh-nextcue",
-  "version": "0.0.0-arch.0",
+  "version": "1.0.0",
   "description": "NextCue · 智能输入预测",
+  "author": "zyz674",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zyz674/dsh-nextcue.git"
+  },
+  "homepage": "https://github.com/zyz674/dsh-nextcue#readme",
+  "bugs": {
+    "url": "https://github.com/zyz674/dsh-nextcue/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek",
+    "harness",
+    "dsh",
+    "cordis",
+    "nextcue",
+    "autocomplete",
+    "input-prediction"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "exports": {
     ".": "./dist/host.js",
@@ -11,7 +33,9 @@
   "files": [
     "dist/host.js",
     "dist/client.js",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "THIRD_PARTY_NOTICES.md",
+    "README.zh-CN.md"
   ],
   "dsh": {
     "bundle": {

@@ -44,7 +44,7 @@ test('read only the four independent counters, propagate each missing field thro
       for (const k of Object.keys(usage)) assert.equal(sum.usage[k], k === key ? 'unknown' : 2 * usage[k])
     }
   }
-  assert.deepEqual(aggregate([]), { requests: 0, usage: empty, cost: 'unknown' })
+  assert.deepEqual(aggregate([]), { requests: 0, usage: missing, cost: 'unknown' })
 })
 
 test('synthetic rates require verified positive prices, matching currency and complete usage', () => {
@@ -265,7 +265,7 @@ test('unknown usage and price remain explicit, request limit survives clear, dis
   const reset = await stats(f, 'clear')
   assert.equal(await readFile(ledger(f), 'utf8'), before)
   assert.equal(reset.day.requests, 0)
-  assert.deepEqual(reset.day.usage, empty)
+  assert.deepEqual(reset.day.usage, missing)
   assert.equal(reset.day.cost, 'unknown')
   assert.equal(reset.month.budget, 'unknown')
   const disabled = await ok(f.write(await f.read(), 'line', { enabled: false }))

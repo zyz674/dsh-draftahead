@@ -43,10 +43,12 @@ function sameAuthority(headers: Headers): boolean {
   const host = headers.get('host')
   const origin = headers.get('origin')
   // URL silently removes an empty port. Headers can join duplicate fields with commas.
-  if (!host || /[\s\\/@?#,]|:$/.test(host) || /cross-site|,/i.test(headers.get('sec-fetch-site') ?? '')) return false
+  const site = headers.get('sec-fetch-site')
+  if (site !== null && site.toLowerCase() !== 'same-origin') return false
+  if (!host || /[\s\\/@?#,%]|:$/.test(host)) return false
   try {
     if (origin === null) return !!new URL('http://' + host).hostname
-    if (!/^https?:\/\/[^\s\\/@?#,]+$/i.test(origin) || origin.endsWith(':')) return false
+    if (!/^https?:\/\/[^\s\\/@?#,%]+$/i.test(origin) || origin.endsWith(':')) return false
     const source = new URL(origin)
     return source.host === new URL(source.protocol + '//' + host).host
   } catch {
@@ -55,18 +57,21 @@ function sameAuthority(headers: Headers): boolean {
 }
 
 const maxBytes = 64 * 1024
-export async function readBody(request: Request, path: string): Promise<unknown> {
+export async function readBody(request: Request, path: string, signal: AbortSignal): Promise<unknown> {
+  signal.throwIfAborted()
   if (!sameAuthority(request.headers)) reject('forbidden')
   const url = new URL(request.url)
   const type = request.headers.get('content-type') ?? ''
   const size = request.headers.get('content-length')
-  if (request.method !== 'POST' || url.pathname !== path || url.search ||
+  if (request.method !== 'POST' || url.pathname !== path || /[?#]/.test(request.url) ||
       !/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(type) ||
       (size !== null && (!/^\d+$/.test(size) || Number(size) > maxBytes))) reject('invalid')
 
   const reader = request.body?.getReader()
   if (!reader) reject('invalid')
   const decoder = new TextDecoder('utf-8', { fatal: true })
+  const cancel = () => { void reader.cancel().catch(() => {}) }
+  signal.addEventListener('abort', cancel, { once: true })
   let length = 0
   let text = ''
   try {
@@ -74,17 +79,16 @@ export async function readBody(request: Request, path: string): Promise<unknown>
       const { value, done } = await reader.read()
       if (done) break
       length += value.byteLength
-      if (length > maxBytes) {
-        void reader.cancel().catch(() => {})
-        reject('invalid')
-      }
+      if (length > maxBytes) reject('invalid')
       text += decoder.decode(value, { stream: true })
     }
     if (size !== null && length !== Number(size)) reject('invalid')
     return JSON.parse(text + decoder.decode())
   } catch {
+    cancel()
     reject('invalid')
   } finally {
+    signal.removeEventListener('abort', cancel)
     reader.releaseLock()
   }
 }

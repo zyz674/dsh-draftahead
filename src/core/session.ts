@@ -40,6 +40,12 @@ export function detectLanguage(text: string) {
   return /\p{Script=Han}/u.test(text) ? 'zh' : /[a-z]/i.test(text) ? 'en' : 'und'
 }
 
+// Only current user text can enable this extra output guard. Never infer consent from a card.
+const hold = /只读|先讨论|等我|暂不|不要|不得|禁止|别|勿|确认后|\b(?:read[ -]only|discuss first|wait for|do not|don['’]t|only explain|no edits?)\b/iu
+export function requiresReview(context: SessionContext, draft?: string) {
+  return context.constraints.some(s => hold.test(s)) || (!!draft && hold.test(draft))
+}
+
 export function inspectTurns(events: readonly SessionEvent[], maxTurns = 6) {
   const rounds: Round[] = []
   const constraints = new Set<string>()
@@ -88,7 +94,7 @@ export function inspectTurns(events: readonly SessionEvent[], maxTurns = 6) {
       if (!text) continue
       language = detectLanguage(text)
       for (const sentence of text.split(/(?<=[。！？!?\n])/u)) {
-        if (restriction.test(sentence)) constraints.add(sentence.trim())
+        if (restriction.test(sentence) || hold.test(sentence)) constraints.add(sentence.trim())
       }
       latest.messages.push('user: ' + text)
       hasReply = false

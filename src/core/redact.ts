@@ -5,9 +5,9 @@ const patterns = [
   /-----BEGIN (?:[A-Z0-9-]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9-]+ )*PRIVATE KEY-----|$)/gi,
   /(?:authorization[ \t]*:[ \t]*bearer\b|(?:set-)?cookie[ \t]*:)[^\r\n]*/gi,
   /\bBearer[ \t]+[a-z0-9._~+\/=-]+/gi,
-  /(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?):\/\/[^\s/:@]*:[^\s/]+@[^\s"'<>]*/gi,
-  /\b(?:[a-z0-9_]*_)?(?:api_key|secret|token|password|private_key)[ \t]*=[ \t]*(?=\S)[^\r\n]+/gi,
-  /\b(?:sk-(?:ant-)?|AIza|ghp_|github_pat_|AKIA)[a-zA-Z0-9._~+\/=-]+/g,
+  /\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@]*:[^\s/]+@[^\s"'<>]*/gi,
+  /\b(?:[a-z0-9_]*_)?(?:api_?key|secret(?:_access_key)?|access_key(?:_id)?|token|password|passwd|private_key|database_url)[ \t]*=[ \t]*(?=\S)(?:"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^\r\n]+)/gi,
+  /\b(?:sk-(?:ant-)?|AIza|gh[pousr]_|github_pat_|AKIA|ASIA)[a-zA-Z0-9._~+\/=-]+/g,
 ]
 
 export function redact(text: string): string {

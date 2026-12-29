@@ -21,6 +21,8 @@ test('seven exact buffered POSTs recheck Host/Origin through the internal bridge
     { ...headers, origin: 'http://localhost:4020' }, { ...headers, origin: 'https://evil.com' },
     { ...headers, origin: 'file://localhost:4010' }, { ...headers, origin: 'http://localhost:4010/path' },
     { ...headers, 'sec-fetch-site': 'cross-site' }, { ...headers, 'sec-fetch-site': 'cross-site, same-origin' },
+    { ...headers, 'sec-fetch-site': 'same-site' }, { ...headers, 'sec-fetch-site': 'bogus' },
+    { ...headers, host: '%6cocalhost:4010' }, { ...headers, origin: 'http://%6cocalhost:4010' },
   ]) {
     for (const endpoint of Object.keys(PATHS)) {
       await fails(f.post(endpoint, { op: 'read' }, { headers: invalid }), 'forbidden')
@@ -30,6 +32,7 @@ test('seven exact buffered POSTs recheck Host/Origin through the internal bridge
     host: '[::1]:443', origin: 'https://[::1]', 'content-type': 'application/json; charset=utf-8',
   } }))
   const { origin, ...noOrigin } = headers
+  await ok(f.post('settings', { op: 'read' }, { headers: { ...headers, 'sec-fetch-site': 'same-origin' } }))
   await ok(f.post('settings', { op: 'read' }, { headers: noOrigin }))
   const { mode, trigger, ...key } = await f.manual()
   const valid = {
@@ -44,7 +47,7 @@ test('seven exact buffered POSTs recheck Host/Origin through the internal bridge
       { body: ' '.repeat(65536) + JSON.stringify(valid[endpoint]) }, { body: '{invalid' }, { body: new Uint8Array([255]) },
     ]) await fails(f.post(endpoint, valid[endpoint], options), 'invalid')
     await fails(f.post(endpoint, { ...valid[endpoint], text: 'sk-private' }), 'invalid')
-    for (const suffix of ['/', '?op=read']) {
+    for (const suffix of ['/', '?op=read', '?', '#x']) {
       const response = await f.routes.get(path).fetch(request(path + suffix, valid[endpoint]))
       assert.equal(response.headers.get('cache-control'), 'no-store')
       await fails(response, 'invalid')
@@ -64,7 +67,8 @@ test('reject extra fields, foreign paths, client route and authorization overrid
     { provider, fromModel: 'a', toProvider: 'b', toModel: 'lite' },
   ] }), 'invalid')
   await fails(f.write(snapshot, 'privacy', { mode: 'strict' }), 'invalid')
-  for (const manual of ['Enter', 'Shift+Enter', 'Ctrl+Enter', 'Meta+Enter', 'AltGraph+Enter', 'Space', 'Delete', 'a', 'Tab']) {
+  for (const manual of ['Enter', 'Return', 'Ctrl+Return', 'Esc', 'Shift+Enter', 'Ctrl+Enter', 'Meta+Enter',
+    'AltGraph+Enter', 'Space', 'Delete', 'a', 'Tab']) {
     const shortcuts = structuredClone(snapshot.config.local.shortcuts)
     shortcuts.windows.manual = manual
     await fails(f.write(snapshot, 'local', { shortcuts }), 'invalid')
