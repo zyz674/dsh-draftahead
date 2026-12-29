@@ -1,5 +1,5 @@
 import type { SessionContext } from '../session.ts'
-import { redact } from '../redact.ts'
+import { buildPrompt } from './context.ts'
 
 const template = `You are NextCue, an invisible next-message input predictor inside DeepSeek Harness (an AI coding & workflow agent).
 Your job is to predict 0 to {{max_candidates}} genuinely distinct, concise next messages that the USER is most likely to type and send next.
@@ -25,59 +25,16 @@ Never fabricate filler suggestions like "Thanks!" or "OK" unless clearly warrant
   - Candidate line: \`{"c":"<exact user message>"}\`
   - Silent (0 candidates): \`{"none":true}\``
 
-// Local estimate including fixed prompt text and markup, never used for billing.
-function estimate(text: string): number {
-  return Math.ceil(text.replace(/[^\x00-\x7f]/g, 'xxxxxx').length / 3)
-}
-
-function safe(value: string): string {
-  return redact(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-}
-
-function section(tag: string, lines: string[]): string {
-  return lines.length ? '<' + tag + '>\n' + lines.join('\n') + '\n</' + tag + '>' : ''
-}
-
-export function buildB1(context: SessionContext, limit: number, inputTokens = 3500) {
+export function b1Envelope(language: string, limit: number) {
   const system = template.replaceAll('{{max_candidates}}', String(limit))
-  const suffix = `<prediction_request mode="next_message" max_candidates="${limit}" user_language="${context.language}">
+  const suffix = `<prediction_request mode="next_message" max_candidates="${limit}" user_language="${language}">
 The assistant just finished replying and the user's input box is empty.
 Predict 0 to ${limit} distinct next messages in strict NDJSON.
 </prediction_request>`
+  return { system, suffix }
+}
 
-  const constraints = section('explicit_constraints', context.constraints.map(safe))
-  const progress: string[] = []
-  const recent: string[] = []
-  const render = () => [
-    '<session_context>',
-    [constraints, section('task_state_summary', progress), section('recent_conversation', recent)]
-      .filter(Boolean).join('\n\n'),
-    '</session_context>\n', suffix,
-  ].join('\n')
-
-  // Keep the latest public reply and all known constraints ahead of optional history.
-  const remaining = inputTokens - estimate(system + render()) - 64
-  if (remaining <= 0 || !context.recentTurns.length) return
-  for (const turn of context.recentTurns.slice().reverse()) {
-    const text = safe(turn)
-    if (!recent.length && estimate(text) > remaining) {
-      const tail = text.slice(-Math.floor(remaining / 2)).replace(/^[\uDC00-\uDFFF]/, '')
-      recent.push('…' + tail)
-    } else {
-      recent.unshift(text)
-    }
-    if (estimate(system + render()) > inputTokens) {
-      recent.shift()
-      break
-    }
-  }
-  if (!recent.length) return
-  for (const item of context.progress.slice(-20).reverse()) {
-    progress.unshift(safe(item))
-    if (estimate(system + render()) > inputTokens) {
-      progress.shift()
-      break
-    }
-  }
-  return { system: redact(system), text: redact(render()) }
+export function buildB1(context: SessionContext, limit: number, inputTokens = 3500) {
+  if (!context.recentTurns.length) return
+  return buildPrompt(context, inputTokens, b1Envelope(context.language, limit))
 }

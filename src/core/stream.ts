@@ -4,6 +4,18 @@ import { redact } from './redact.ts'
 
 const meta = /作为(?:一个)?\s*ai|你可以(?:这样|这么)?回复|以下是(?:我的)?建议|as an ai|you (?:can|could) (?:reply|respond)|here are (?:some )?suggestions/i
 
+function suffix(draft: string, candidate: string): string {
+  for (let n = Math.min(draft.length, candidate.length); n > 0; n--) {
+    if (draft.endsWith(candidate.slice(0, n))) return candidate.slice(n)
+  }
+  return candidate
+}
+
+function unsafe(text: string) {
+  return meta.test(text.normalize('NFKC').replace(/\s+/g, ' ')) ||
+    text.includes('[REDACTED_SECRET]') || redact(text) !== text
+}
+
 // Compare normalized bigram multisets. Reordering a few words needn't create a new intent.
 function similar(a: string, b: string): boolean {
   if (a === b) return true
@@ -32,9 +44,15 @@ export class ModelLines {
   private lines = 0
   private closed = false
   private limit: number
+  private draft: string | undefined
 
-  constructor(limit: number = LIMITS.maxCandidates) {
+  constructor(limit: number = LIMITS.maxCandidates, draft?: string) {
     this.limit = Math.min(limit, LIMITS.maxCandidates)
+    this.draft = draft
+  }
+
+  get hasRemainder() {
+    return !!this.buffer
   }
 
   *push(chunk: string | Uint8Array): Generator<ModelLine> {
@@ -54,7 +72,9 @@ export class ModelLines {
   *finish(): Generator<ModelLine> {
     if (this.closed) return
     this.buffer += this.decoder.decode()
-    if (this.buffer) yield* this.parse(this.buffer)
+    const last = this.buffer
+    this.buffer = ''
+    if (last) yield* this.parse(last)
     this.closed = true
     if (!this.lines) throw new Error('invalid_stream')
   }
@@ -69,10 +89,13 @@ export class ModelLines {
       return
     }
     if (++this.lines > this.limit || /[\uD800-\uDFFF\uFFFD]/u.test(parsed.c)) throw new Error('invalid_stream')
-    const text = parsed.c.trim()
-    const key = text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]/gu, '')
-    if (!key || meta.test(text.normalize('NFKC').replace(/\s+/g, ' ')) ||
-        redact(text) !== text || this.seen.some(previous => similar(previous, key))) return
+    // Check the whole line before removing an overlap that might hide a credential prefix.
+    if (unsafe(parsed.c)) return
+    const text = this.draft === undefined ? parsed.c.trim() : suffix(this.draft, parsed.c)
+    if (!/\S/u.test(text) || (text !== parsed.c && unsafe(text))) return
+    const normalized = text.normalize('NFKC').toLowerCase().replace(/\s/gu, '')
+    const key = normalized.replace(/\p{P}/gu, '') || (this.draft === undefined ? '' : normalized)
+    if (!key || this.seen.some(previous => similar(previous, key))) return
     this.seen.push(key)
     yield { c: text }
   }

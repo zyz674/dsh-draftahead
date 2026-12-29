@@ -36,10 +36,15 @@ function publicText(content: unknown): string {
 
 export type SessionContext = { constraints: string[]; progress: string[]; recentTurns: string[]; language: string }
 
+export function detectLanguage(text: string) {
+  return /\p{Script=Han}/u.test(text) ? 'zh' : /[a-z]/i.test(text) ? 'en' : 'und'
+}
+
 export function inspectTurns(events: readonly SessionEvent[], maxTurns = 6) {
   const rounds: Round[] = []
   const constraints = new Set<string>()
   let latest: Round | undefined
+  let compacting = false
   let hasReply = false
   let language = 'und'
   let previous = -1
@@ -51,7 +56,15 @@ export function inspectTurns(events: readonly SessionEvent[], maxTurns = 6) {
     if (type.startsWith('compaction/')) {
       rounds.length = 0
       constraints.clear()
-      latest = undefined
+      // Compaction can occur inside a live turn. Forget its material, not its open bracket.
+      if (latest && !latest.ended) {
+        latest.messages.length = 0
+        latest.calls.clear()
+        rounds.push(latest)
+      } else latest = undefined
+      hasReply = false
+      if (type === 'compaction/start') compacting = true
+      if (type === 'compaction/end') compacting = false
       language = 'und'
       continue
     }
@@ -73,7 +86,7 @@ export function inspectTurns(events: readonly SessionEvent[], maxTurns = 6) {
       if (latest.ended) return
       const text = publicText(data.content)
       if (!text) continue
-      language = /\p{Script=Han}/u.test(text) ? 'zh' : /[a-z]/i.test(text) ? 'en' : 'und'
+      language = detectLanguage(text)
       for (const sentence of text.split(/(?<=[。！？!?\n])/u)) {
         if (restriction.test(sentence)) constraints.add(sentence.trim())
       }
@@ -96,6 +109,7 @@ export function inspectTurns(events: readonly SessionEvent[], maxTurns = 6) {
     }
   }
 
+  if (compacting) return
   const recent = rounds.filter(r => r.completed).slice(-maxTurns)
   const context: SessionContext = {
     constraints: [...constraints],

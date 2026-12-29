@@ -1,24 +1,22 @@
-import { buildB1 } from '../core/prompts/b1.ts'
 import { ModelLines } from '../core/stream.ts'
-import type { SessionContext } from '../core/session.ts'
 import type { ModelLine, PredictionFrame, RequestKey } from '../shared/contracts.ts'
+import type { CacheEntry } from './cache.ts'
 import type { PreparedCall } from './dsh.ts'
 import { Refusal, reject } from './http.ts'
 import type { Job } from './requests.ts'
 
 type Terminal = Exclude<PredictionFrame, { type: 'candidate' }>
 
-export function predict(job: Job, key: RequestKey, call: PreparedCall, context: SessionContext,
-  limit: number, inputTokens: number, isCurrent: () => boolean) {
-  const prompt = buildB1(context, limit, inputTokens)
-  if (!prompt) reject('unavailable')
+export function predict(job: Job, key: RequestKey, call: PreparedCall, prompt: { system: string; text: string },
+  limit: number, draft: string | undefined, cache: CacheEntry, isCurrent: () => boolean) {
   const { signal } = job.controller
   signal.throwIfAborted()
   if (!isCurrent()) reject('stale')
 
   const encoder = new TextEncoder()
-  const parser = new ModelLines(limit)
-  let count = 0
+  const parser = new ModelLines(limit, draft)
+  const texts: string[] = []
+  let silent = false
   let closed = false
   let sink: ReadableStreamDefaultController<Uint8Array>
 
@@ -34,17 +32,32 @@ export function predict(job: Job, key: RequestKey, call: PreparedCall, context: 
     closed = true
     signal.removeEventListener('abort', onAbort)
     job.close()
-    if (frame) {
+    if (frame && !silent) {
       send(frame)
       sink.close()
     }
-    if (!frame || frame.type !== 'done') job.controller.abort()
+    if (!frame || frame.type === 'error') job.controller.abort()
+  }
+
+  function candidate(text: string) {
+    send({ ...key, type: 'candidate', index: texts.length as 0 | 1 | 2, text })
+    texts.push(text)
+  }
+
+  function complete() {
+    if (!cache.hit) cache.save(texts)
+    finish(texts.length ? { ...key, type: 'done', count: texts.length } : { ...key, type: 'none' })
   }
 
   function emit(lines: Iterable<ModelLine>) {
     for (const line of lines) {
-      if ('none' in line) return finish({ ...key, type: 'none' })
-      send({ ...key, type: 'candidate', index: count++ as 0 | 1 | 2, text: line.c })
+      if ('none' in line) {
+        // End the preview immediately. Only a subsequent clean DSH stop can populate the LRU.
+        silent = true
+        send({ ...key, type: 'none' })
+        sink.close()
+        if (parser.hasRemainder) reject('invalid_stream')
+      } else candidate(line.c)
     }
   }
 
@@ -58,13 +71,12 @@ export function predict(job: Job, key: RequestKey, call: PreparedCall, context: 
         if (closed) return
         if (!isCurrent()) return finish({ ...key, type: 'error', code: 'stale' })
         if (chunk.type === 'text-delta') {
-          if (typeof chunk.text !== 'string') reject('invalid_stream')
+          if (typeof chunk.text !== 'string' || (silent && chunk.text)) reject('invalid_stream')
           emit(parser.push(chunk.text))
-          if (closed) return
         } else if (chunk.type === 'finish') {
           if (chunk.reason?.kind !== 'stop') reject('invalid_stream')
           emit(parser.finish())
-          return finish(count ? { ...key, type: 'done', count } : { ...key, type: 'none' })
+          return complete()
         }
       }
     } catch {
@@ -77,7 +89,10 @@ export function predict(job: Job, key: RequestKey, call: PreparedCall, context: 
     start(controller) {
       sink = controller
       signal.addEventListener('abort', onAbort, { once: true })
-      void consume(prompt)
+      if (cache.hit) {
+        for (const text of cache.hit) candidate(text)
+        complete()
+      } else void consume(prompt)
     },
     cancel() { finish() },
   })

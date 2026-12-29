@@ -44,9 +44,16 @@ export function createTurns(ctx: Host) {
     if (request.phase === 'running' && !running) reject('unavailable')
     if (request.phase === 'latest_completed' && !latest?.completed) reject('unavailable')
     if (request.phase === 'idle' && running) reject('unavailable')
-    const result: TurnAnchor = { ...request, policyRev, turnId: randomUUID() }
     const now = Date.now()
     for (const [view, anchor] of anchors) if (anchor.expires <= now) anchors.delete(view)
+    // Repeating /turn for the same view and unchanged snapshot keeps its opaque identity
+    // without extending the lifetime. A new request still needs its own RequestKey.
+    const existing = anchors.get(request.viewId)
+    if (existing?.session === session && existing.phase === request.phase && existing.policyRev === policyRev &&
+        existing.seq === seq && existing.turn === latest?.turn && existing.start === latest?.start) {
+      return { ...request, policyRev, turnId: existing.turnId }
+    }
+    const result: TurnAnchor = { ...request, policyRev, turnId: randomUUID() }
     anchors.delete(request.viewId)
     if (anchors.size >= 256) anchors.delete(anchors.keys().next().value!)
     anchors.set(request.viewId, {
@@ -56,23 +63,31 @@ export function createTurns(ctx: Host) {
     return result
   }
 
+  function current(anchor: Anchor) {
+    return anchors.get(anchor.viewId) === anchor && Date.now() < anchor.expires
+  }
+
   function verify(request: PredictionRequest, session: Session) {
     const anchor = anchors.get(request.viewId)
     if (!anchor || anchor.turnId !== request.turnId || anchor.session !== session ||
-        anchor.policyRev !== request.policyRev || Date.now() >= anchor.expires) reject('stale')
+        anchor.policyRev !== request.policyRev || !current(anchor)) reject('stale')
     if (anchor.phase === 'latest_completed' && (request.mode !== 'next_message' || request.trigger !== 'manual')) {
       reject('forbidden')
     }
-    if (request.mode === 'draft_continuation') reject('unavailable')
-    if (anchor.phase === 'idle') reject('forbidden')
+    if ((anchor.phase === 'idle') !== (request.mode === 'draft_continuation')) reject('forbidden')
     return anchor
   }
 
-  async function completed(anchor: Anchor, auto: boolean, signal: AbortSignal, maxTurns: number) {
+  async function resolve(anchor: Anchor, auto: boolean, signal: AbortSignal, maxTurns: number) {
     const { session } = anchor
     const { latest, seq, context } = await snapshot(ctx, session, signal, maxTurns)
     signal.throwIfAborted()
-    if (anchors.get(anchor.viewId) !== anchor || session.seq !== seq || seq < anchor.seq) reject('stale')
+    if (!current(anchor) || session.seq !== seq || seq < anchor.seq) reject('stale')
+    if (anchor.phase === 'idle') {
+      if (seq !== anchor.seq || latest?.turn !== anchor.turn || latest?.start !== anchor.start) reject('stale')
+      if (latest && !latest.ended) reject('unavailable')
+      return { seq, context }
+    }
     if (!latest?.completed || latest.turn !== anchor.turn || latest.start !== anchor.start) reject('unavailable')
     if (auto) {
       // No await between testing and claiming. Session identity separates restored instances.
@@ -86,5 +101,5 @@ export function createTurns(ctx: Host) {
     discard(session)
     automatic.delete(session)
   }
-  return { issue, verify, completed, discard, disposed }
+  return { issue, verify, resolve, current, discard, disposed }
 }

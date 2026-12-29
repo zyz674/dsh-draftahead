@@ -54,6 +54,7 @@ function locations(profile: Host['profileContext']) {
   const dshHome = resolveDshHome(profile.home)
   const segment = encodeURIComponent(profile.name)
   return {
+    partition: { dataRoot: dshPath({ category: 'data', dshHome }), profile: profile.name },
     local: dshPath({ category: 'config', dshHome }, 'dsh-nextcue', segment, 'local.json'),
     privacy: dshPath({ category: 'data', dshHome }, 'dsh-nextcue', segment, 'privacy.json'),
   }
@@ -157,7 +158,7 @@ export function createSettings(ctx: Host, row: Record<string, unknown>, invalida
   }
 
   return {
-    ready, snapshot, handle,
+    ready, snapshot, handle, partition: paths?.partition,
     async dispose() {
       lifetime.abort()
       rotate()

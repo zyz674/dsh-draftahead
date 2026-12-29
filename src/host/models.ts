@@ -77,29 +77,37 @@ export function routeFor(ctx: Host, session: Session, config: NextCueConfig): Mo
 }
 
 export async function prepare(ctx: Host, route: ModelRef, privacy: NextCueConfig['privacy'],
-  controls: Controls, signal: AbortSignal) {
+  controls: Controls & { maxTokens: number }, inputTokens: number, signal: AbortSignal) {
   async function attempt(target: ModelRef) {
     signal.throwIfAborted()
     let confirmed = false
     let effort: string | undefined
+    let output = controls.maxTokens
+    let input = inputTokens
     const call = await ctx.llm.prepareCall({ ...target, ...controls }, signal, (initial, info) => {
       const state = capability(target, info)
       if (state === 'unconfirmed') throw new Refusal({ code: 'reasoning_unconfirmed', route })
+      if (info.inputModalities && !info.inputModalities.includes('text')) reject('unavailable')
+      // 0.4.0-rc.1 LlmResolvedModelInfo: the window covers both input and output.
+      // Conservatively respect the adapter's configured default even with an explicit cap.
+      if (info.defaultMaxTokens !== undefined) output = Math.min(output, info.defaultMaxTokens)
+      if (info.context) input = Math.min(input, info.context.contextWindow - output)
+      if (![input, output].every(n => Number.isSafeInteger(n) && n > 0)) reject('unavailable')
       confirmed = true
-      if (state === 'none') return { ...initial }
+      if (state === 'none') return { ...initial, maxTokens: output }
       effort = state.id
-      return { ...initial, reasoningEffort: effort }
+      return { ...initial, maxTokens: output, reasoningEffort: effort }
     }).catch(error => {
       if (error?.code === 'UNSUPPORTED_REASONING_EFFORT') throw new Refusal({ code: 'reasoning_unconfirmed', route })
       throw error
     })
     signal.throwIfAborted()
     if (call.config.provider !== target.provider || call.config.model !== target.model ||
-        call.config.maxTokens !== controls.maxTokens) reject('unavailable')
+        call.config.maxTokens !== output || call.config.temperature !== controls.temperature) reject('unavailable')
     if (!confirmed || call.config.reasoningEffort !== effort) {
       throw new Refusal({ code: 'reasoning_unconfirmed', route })
     }
-    return call
+    return { call, inputTokens: input }
   }
 
   try {

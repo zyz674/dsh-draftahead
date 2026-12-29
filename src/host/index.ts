@@ -1,5 +1,9 @@
+import { buildB1 } from '../core/prompts/b1.ts'
+import { buildB2 } from '../core/prompts/b2.ts'
+import { countEffectiveGraphemes } from '../shared/chunker.ts'
 import { LIMITS, PATHS } from '../shared/constants.ts'
 import { PredictionRequestSchema, TurnRequestSchema, type NextCueConfig } from '../shared/contracts.ts'
+import { createCache, fingerprint } from './cache.ts'
 import type { Host, Session } from './dsh.ts'
 import { failure, identifier, json, parse, readBody, reject } from './http.ts'
 import { listModels, modelsSchema, prepare, routeFor } from './models.ts'
@@ -22,7 +26,7 @@ function parameters({ line, local }: NextCueConfig) {
       maxTokens: custom?.outputTokens ?? (fast ? 120 : quality ? 260 : 200),
       ...custom?.temperature != null && { temperature: custom.temperature },
     },
-    timeout: custom?.timeoutMs ?? LIMITS.timeoutMs,
+    timeout: Math.min(custom?.timeoutMs ?? LIMITS.timeoutMs, LIMITS.timeoutMs),
   }
 }
 
@@ -30,11 +34,18 @@ export function apply(ctx: Host, config: Record<string, unknown> = {}) {
   ctx.inject(['connection', 'sessions', 'agents', 'llm'], scope => {
     const requests = createRequests()
     const turns = createTurns(scope)
+    const cache = createCache()
     // The owning Loader entry belongs to the plugin, not the injected child fiber.
     const settings = createSettings(ctx, config, () => {
+      cache.clear()
       turns.discard()
       requests.cancel()
     })
+
+    function workspaceId(id: string) {
+      const registry = Object.hasOwn(scope, 'workspaceRegistry') ? scope.workspaceRegistry : scope.get?.('workspaceRegistry')
+      return registry?.resolveBySession(id)?.id ?? null
+    }
 
     function active(id: string): Session {
       const session = scope.sessions.get(id)
@@ -62,6 +73,11 @@ export function apply(ctx: Host, config: Record<string, unknown> = {}) {
       if (!config.line.nextMessage && ('phase' in data ? data.phase !== 'idle' : data.mode === 'next_message')) {
         reject('forbidden')
       }
+      if ('mode' in data && data.mode === 'draft_continuation') {
+        if (!config.line.draftContinuation || !config.privacy.permissions.draft) reject('forbidden')
+        if (/[\uD800-\uDFFF]/u.test(data.draft)) reject('invalid')
+        if (data.trigger === 'pause' && countEffectiveGraphemes(data.draft) < LIMITS.minDraftChars) reject('invalid')
+      }
       const session = active(data.sessionId)
       if ('phase' in data) {
         requests.cancel(undefined, data.viewId)
@@ -79,27 +95,44 @@ export function apply(ctx: Host, config: Record<string, unknown> = {}) {
       const options = parameters(config)
       const { requestId, viewId, sessionId, turnId, draftRev } = data
       const key = { requestId, viewId, sessionId, turnId, draftRev, policyRev }
-      if (data.trigger === 'manual') requests.cancel(undefined, viewId)
+      const partition = settings.partition
+      if (!partition) reject('unavailable')
+      if (data.trigger !== 'completed') requests.cancel(undefined, viewId)
       return requests.run(request, options.timeout, session, viewId, async job => {
         const { signal } = job.controller
-        const { context, seq } = await turns.completed(anchor, data.trigger === 'completed', signal, options.turns)
+        const { context, seq } = await turns.resolve(anchor, data.trigger === 'completed', signal, options.turns)
         signal.throwIfAborted()
+        const workspace = workspaceId(sessionId)
         const route = routeFor(scope, session, config)
-        const call = await prepare(scope, route, config.privacy, options.controls, signal)
-        return predict(job, key, call, context, options.limit, options.inputTokens, () => {
-          if (session.seq !== seq || scope.sessions.get(sessionId) !== session) return false
+        const { call, inputTokens } = await prepare(scope, route, config.privacy, options.controls, options.inputTokens, signal)
+        const isCurrent = () => {
+          if (signal.aborted || session.seq !== seq || scope.sessions.get(sessionId) !== session ||
+              workspaceId(sessionId) !== workspace || !turns.current(anchor)) return false
           const current = routeFor(scope, session, config)
           return current.provider === route.provider && current.model === route.model
-        })
+        }
+        if (!isCurrent()) reject('stale')
+        const draft = data.mode === 'draft_continuation' ? data.draft : undefined
+        const prompt = draft === undefined ? buildB1(context, options.limit, inputTokens)
+          : buildB2(context, draft, options.limit, inputTokens)
+        if (!prompt) reject('unavailable')
+        const hash = fingerprint({
+          ...partition, workspaceId: workspace, sessionId, turnId, anchorSeq: anchor.seq, seq, policyRev,
+          mode: data.mode, trigger: data.trigger, route, effective: call.config,
+          limit: options.limit, turns: options.turns, inputTokens, timeout: options.timeout,
+        }, prompt, draft)
+        return predict(job, key, call, prompt, options.limit, draft, cache.entry(session, hash), isCurrent)
       })
     }
 
     scope.effect(() => scope.on('session/disposed', session => {
+      cache.clear(session)
       turns.disposed(session)
       requests.cancel(session)
     }))
     scope.effect(() => scope.on('session/event', (session, event) => {
       if (event.type === 'turn/start' || event.type.startsWith('compaction/')) {
+        cache.clear(session)
         turns.discard(session)
         requests.cancel(session)
       }

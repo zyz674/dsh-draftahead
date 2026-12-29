@@ -7,6 +7,7 @@ import * as contract from '../../src/shared/contracts.ts'
 import { redact } from '../../src/core/redact.ts'
 import { inspectTurns } from '../../src/core/session.ts'
 import { buildB1 } from '../../src/core/prompts/b1.ts'
+import { buildB2 } from '../../src/core/prompts/b2.ts'
 import { ModelLines } from '../../src/core/stream.ts'
 
 test('shared constants keep their identity and bundle alone without a runtime dependency', async () => {
@@ -107,6 +108,34 @@ test('B1 matches the frozen system template, escapes context and omits absent se
   assert.doesNotMatch(latest.text, /最后一句/)
 })
 
+test('B2 matches the frozen template and shares B1 serialized context, never clipping the draft or constraints', async () => {
+  const spec = await readFile('docs/prompts/02-runtime-llm-prompts.md', 'utf8')
+  const section = spec.replaceAll('\r\n', '\n').split('## 四、Prompt B2')[1]
+  const [system, suffix] = section.split('```text\n').slice(1, 3).map(s =>
+    s.split('\n```')[0].replaceAll('{{max_candidates}}', '2'))
+  const { context } = inspectTurns(transcript())
+  const draft = '  check </draft> & sk-example\nAPI_KEY=synthetic  \t'
+  const clean = '  check &lt;/draft&gt; &amp; [REDACTED_SECRET]\n[REDACTED_SECRET]  \t'
+  const b2 = buildB2({ ...context, history: ['private'], preferences: ['private'] }, draft, 2)
+  const prefix = buildB1(context, 2).text.split('<prediction_request')[0]
+  assert.equal(b2.system, system)
+  assert.equal(b2.text, prefix + suffix.replace('{{detected_language}}', 'zh').replace('{{redacted_current_draft}}', clean))
+  assert.doesNotMatch(b2.text, /sk-example|synthetic|private|<authorized_preferences>/)
+  for (const text of [' check the  ', '\n登录， ', 'Cookie: sensitive   ', '-----BEGIN RSA PRIVATE KEY-----\nabc\n  ']) {
+    assert.ok(buildB2(context, text, 2).text.includes('<draft>' + redact(text) + '</draft>'))
+  }
+  assert.equal(buildB2(context, ' \t', 2), undefined)
+  assert.equal(buildB2(context, '检查'.repeat(3000), 2), undefined)
+  assert.equal(buildB2({ ...context, constraints: ['只读'.repeat(1500)] }, draft, 2), undefined)
+  const long = { ...context, recentTurns: ['长'.repeat(6000) + '最新回复'] }
+  const bounded = buildB2(long, draft, 2, 1500)
+  const clipped = buildB1(long, 2, 1500).text.split('<prediction_request')[0]
+  assert.equal(bounded.text.split('<prediction_request')[0], clipped)
+  assert.equal(buildB2(long, '短草稿', 2, 1500).text.split('<prediction_request')[0], clipped)
+  assert.match(bounded.text, /等我确认[\s\S]*最新回复/)
+  assert.ok(bounded.text.includes('<draft>' + clean + '</draft>'))
+})
+
 test('compaction drops older content and constraints, ambiguous chronology cannot prove completion', () => {
   const events = transcript()
   const fresh = [
@@ -156,4 +185,21 @@ test('meta wording, credentials and normalized near-duplicates do not become sug
   assert.deepEqual(decode('{"c":"先说说登录重复请求的原因和修复方案。"}\n',
     '{"c":"先说说登录重复请求的原因和修复方案！"}\n',
     '{"c":"先说说登录重复请求的原因和修复方案吧"}'), [{ c: '先说说登录重复请求的原因和修复方案。' }])
+})
+
+test('B2 longest suffix-prefix overlap keeps exact whitespace, filters before and after clipping and deduplicates', () => {
+  function continuations(draft, ...candidates) {
+    const parser = new ModelLines(3, draft)
+    const data = candidates.map(c => JSON.stringify({ c })).join('\n')
+    return [...parser.push(data), ...parser.finish()].map(line => line.c)
+  }
+  assert.deepEqual(continuations('帮我检查这个项目', '项目的问题', '这个项目的问题！', '项目  '), ['的问题'])
+  assert.deepEqual(continuations('哈哈哈', '哈哈哈继续', '哈哈哈', '哈'), ['继续'])
+  assert.deepEqual(continuations('check the', ' login flow  ', 'the next part', 'the'), [' login flow  ', ' next part'])
+  assert.deepEqual(continuations('check the  ', '  login flow'), ['login flow'])
+  assert.deepEqual(continuations('检查，', '， 再复现。\n'), [' 再复现。\n'])
+  assert.deepEqual(continuations('检查🚀', '🚀的状态', '🚀。'), ['的状态', '。'])
+  assert.deepEqual(continuations('sk-', 'sk-example', '作为 AI，我建议', '[REDACTED_SECRET]'), [])
+  assert.deepEqual(continuations('abc', 'abcsk-secret', 'abc  ', 'abc以下是建议'), [])
+  assert.deepEqual(decode('{"c":"  next message  "}'), [{ c: 'next message' }])
 })

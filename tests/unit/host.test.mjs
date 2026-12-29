@@ -3,12 +3,12 @@ import test from 'node:test'
 import { ConfigSchema, PredictionFrameSchema } from '../../src/shared/contracts.ts'
 import { delta, fails, fixture, frames, mainModel, ok, provider, stop, suggestion } from './fixture.mjs'
 
-test('manual-only and idle anchors cannot trigger automatic prediction, drafts do not dispatch', async t => {
+test('manual-only and idle anchors cannot trigger automatic prediction, unauthorized drafts do not dispatch', async t => {
   const f = await fixture(t)
   await f.authorize()
   const idle = await ok(f.turn('idle'))
   await fails(f.post('predict', f.input(idle)), 'forbidden')
-  await fails(f.post('predict', { ...f.input(idle), mode: 'draft_continuation', draft: 'draft' }), 'unavailable')
+  await fails(f.post('predict', { ...f.input(idle), mode: 'draft_continuation', draft: 'draft' }), 'forbidden')
   await fails(f.turn('latest_completed'), 'unavailable')
   const input = await f.manual()
   await fails(f.post('predict', { ...input, trigger: 'completed' }), 'forbidden')
@@ -189,7 +189,7 @@ test('first candidate is visible before stream completion, full request keys, no
 test('only stop can flush, none ends immediately and malformed streams get a single sanitized error', async t => {
   const f = await fixture(t)
   await f.authorize()
-  const input = await f.manual()
+  let turn = 0
   const none = delta('{"none":true}\n')
   for (const [chunks, terminal] of [
     [[none, suggestion], 'none'],
@@ -202,15 +202,19 @@ test('only stop can flush, none ends immediately and malformed streams get a sin
     ...['max-tokens', 'tool-calls', 'aborted', 'error'].map(kind =>
       [[delta('{"c":"不能展示"}'), { type: 'finish', reason: { kind } }], 'error']),
   ]) {
+    // A new completed turn ensures each broken upstream is actually exercised, even after a cached none.
+    f.start(++turn)
+    f.end(turn)
     f.state.stream = async function *() { yield* chunks }
-    const result = await frames(f.post('predict', input))
+    const result = await frames(f.post('predict', await f.manual()))
+    assert.equal(f.state.calls.length, turn)
     assert.equal(result.at(-1).type, terminal)
     if (terminal === 'error') assert.equal(result.at(-1).code, 'invalid_stream')
     if (chunks[0] !== suggestion && terminal !== 'done') assert.equal(result.length, 1)
     assert.doesNotMatch(JSON.stringify(result), /sk-private/)
   }
   f.ctx.llm.prepareCall = async () => { throw new Error('sk-private') }
-  await fails(f.post('predict', input), 'unavailable')
+  await fails(f.post('predict', await f.manual()), 'unavailable')
 })
 
 test('a broken directory or lost off effort never silently becomes a verified model', async t => {

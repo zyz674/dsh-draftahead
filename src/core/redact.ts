@@ -10,6 +10,7 @@ const patterns = [
 ]
 
 export function redact(text: string): string {
-  for (const pattern of patterns) text = text.replace(pattern, MASK)
+  // Whole-line credentials and incomplete keys can include the draft's trailing whitespace.
+  for (const pattern of patterns) text = text.replace(pattern, value => MASK + value.slice(value.trimEnd().length))
   return text
 }

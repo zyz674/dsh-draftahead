@@ -27,6 +27,41 @@ test('built plugin mounts and unmounts with actual Cordis and mock DSH services'
   assert.equal(routes.size, 0)
 })
 
+test('built Host resolves optional Cordis workspace ownership and drops draft replay on unload', async t => {
+  const f = await fixture(t)
+  await f.enableDraft()
+  await f.dispose()
+  const ctx = new Context()
+  for (const service of ['profileContext', 'workspaceRegistry', 'sessions', 'agents', 'llm']) {
+    ctx.provide(service, f.ctx[service])
+  }
+  ctx.provide('connection', { fetch: { register(route) {
+    return ctx.effect(() => {
+      f.routes.set(route.path, route)
+      return () => { f.routes.delete(route.path) }
+    })
+  } } })
+  const fiber = await ctx.plugin(plugin, f.row)
+  let result
+  try {
+    const run = async () => frames(f.post('predict', await f.draft('请检查')))
+    assert.equal((await run()).at(-1).type, 'done')
+    await run()
+    assert.equal(f.state.calls.length, 1)
+    f.state.workspace = { id: 'project' }
+    await run()
+    assert.equal(f.state.calls.length, 2)
+    f.state.stream = async function *() { yield suggestion; await forever }
+    const live = await f.post('predict', await f.draft('请解释'))
+    result = frames(live)
+  } finally {
+    await fiber.dispose()
+  }
+  assert.equal((await result).at(-1).code, 'stale')
+  assert.equal(f.state.calls.at(-1).signal.aborted, true)
+  assert.equal(f.routes.size, 0)
+})
+
 test('5000 ms is a single hard deadline spanning prepare and stalled stream, including actual AbortSignal', async t => {
   const f = await fixture(t)
   await f.authorize()

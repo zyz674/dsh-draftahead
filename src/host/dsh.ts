@@ -15,6 +15,9 @@ export type ModelInfo = {
   provider: string
   id: string
   name: string
+  context?: { contextWindow: number }
+  defaultMaxTokens?: number
+  inputModalities?: readonly string[]
   reasoning?: { efforts: readonly { id: string }[] }
 }
 export type Controls = { maxTokens?: number; temperature?: number; reasoningEffort?: string }
@@ -34,6 +37,8 @@ type ConfigEditor = {
 export type Host = {
   fiber: { entry?: object }
   profileContext?: { home: string; name: string }
+  workspaceRegistry?: { resolveBySession(id: string): { id: string } | undefined }
+  get(name: 'workspaceRegistry'): Host['workspaceRegistry']
   get(name: 'profileContext'): Host['profileContext']
   get(name: 'configEditor'): ConfigEditor | undefined
   inject(services: string[], setup: (scope: Host) => void): unknown

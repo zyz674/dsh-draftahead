@@ -92,6 +92,7 @@ export async function fixture(t, { editable = true, name = 'default', enabled = 
       return async () => { routes.delete(route.path) }
     } } },
     sessions: { get: id => id === session.id ? state.session : undefined },
+    workspaceRegistry: { resolveBySession: id => id === session.id ? state.workspace : undefined },
     agents: { get: () => ({ session, model: { current: () => state.current } }) },
     llm: {
       listProviders: () => [{ id: provider, key: 'sk-private' }],
@@ -159,6 +160,14 @@ export async function fixture(t, { editable = true, name = 'default', enabled = 
     if (!events.length) { start(); end() }
     return input(await ok(turn('latest_completed')))
   }
+  async function enableDraft(line = {}) {
+    const { permissions } = (await read()).config.privacy
+    const snapshot = await authorize({ permissions: { ...permissions, draft: true } })
+    return ok(write(snapshot, 'line', { draftContinuation: true, ...line }))
+  }
+  async function draft(text, trigger = 'pause', anchor) {
+    return { ...input(anchor ?? await ok(turn('idle')), trigger), mode: 'draft_continuation', draft: text }
+  }
   return { ctx, editor, row, home, routes, listeners, events, session, state, append, start, end,
-    dispose, mount, read, write, authorize, post, turn, input, manual }
+    dispose, mount, read, write, authorize, post, turn, input, manual, enableDraft, draft }
 }
