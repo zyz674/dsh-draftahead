@@ -4,6 +4,8 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import {
   buildDraftContinuationPredictPayload,
+  buildFeedbackPayload,
+  buildMemoryPayload,
   buildNextMessagePredictPayload,
   createClientApi,
 } from '../../src/client/api.ts'
@@ -17,7 +19,19 @@ import {
   isCaretCollapsedAtEditorEnd,
   measureDraftGhostGeometry,
 } from '../../src/client/geometry.ts'
-import { isApiFailure, isPredictionFrame } from '../../src/client/guards.ts'
+import {
+  isApiFailure,
+  isBudget,
+  isCost,
+  isFeedbackResponse,
+  isHistorySessionSummary,
+  isMemoryCard,
+  isMemorySnapshot,
+  isPredictionFrame,
+  isSettingsSnapshot,
+  isStatistics,
+} from '../../src/client/guards.ts'
+import { EN_DICT, ZH_DICT } from '../../src/client/i18n.ts'
 import {
   buildShortcutFromKeyEvent,
   evaluateOverlayKeydown,
@@ -30,6 +44,15 @@ import {
   NextMessageOverlayController,
   normalizeDraftForComparison,
 } from '../../src/client/overlay-controller.ts'
+import {
+  budgetToFormValues,
+  buildPrivacyForMode,
+  computeAcceptanceSummary,
+  computeTokenTotals,
+  formatCostValue,
+  parseBudgetFormValues,
+  validateManualRuleInput,
+} from '../../src/client/settings-helpers.ts'
 import { NextCueClientStore } from '../../src/client/store.ts'
 import { DEFAULT_CONFIG, DEFAULT_SHORTCUTS, PATHS } from '../../src/shared/constants.ts'
 import { delta, fixture, forever, headers, mainModel, ok, provider, request, stop, suggestion } from './fixture.mjs'
@@ -1509,4 +1532,837 @@ test('Read-only plugin conflict detection classifies all 4 honest states + none 
   unbind()
   monitor.dispose()
   assert.equal(slotListener, null)
+})
+
+test('Phase 3–4 zero-dependency runtime guards strictly validate Budget, MemorySnapshot, FeedbackResponse, and Statistics', () => {
+  // Budget guard
+  const validBudget = {
+    currency: 'USD',
+    day: { requests: 10, tokens: null, amount: 1.25 },
+    month: { requests: null, tokens: 50000, amount: null },
+    alertFraction: 0.8,
+  }
+  assert.equal(isBudget(validBudget), true)
+  assert.equal(isBudget({ ...validBudget, alertFraction: 1 }), true)
+  assert.equal(isBudget({ ...validBudget, alertFraction: null }), true)
+  for (const badBudget of [
+    { ...validBudget, currency: 'usd' },
+    { ...validBudget, currency: 'US' },
+    { ...validBudget, currency: 'USDT' },
+    { ...validBudget, day: { requests: 0, tokens: null, amount: null } },
+    { ...validBudget, day: { requests: -1, tokens: null, amount: null } },
+    { ...validBudget, day: { requests: 1.5, tokens: null, amount: null } },
+    { ...validBudget, month: { requests: null, tokens: 0, amount: null } },
+    { ...validBudget, month: { requests: null, tokens: null, amount: 0 } },
+    { ...validBudget, month: { requests: null, tokens: null, amount: -0.5 } },
+    { ...validBudget, month: { requests: null, tokens: null, amount: Number.POSITIVE_INFINITY } },
+    { ...validBudget, alertFraction: 0 },
+    { ...validBudget, alertFraction: -0.2 },
+    { ...validBudget, alertFraction: 1.01 },
+    { ...validBudget, alertFraction: Number.NaN },
+    { ...validBudget, extra: true },
+  ]) {
+    assert.equal(isBudget(badBudget), false)
+    const snap = {
+      policyRev: 'rev-1',
+      canEditLine: true,
+      config: {
+        ...structuredClone(DEFAULT_CONFIG),
+        local: { ...structuredClone(DEFAULT_CONFIG.local), budget: badBudget },
+      },
+    }
+    assert.equal(isSettingsSnapshot(snap), false)
+  }
+
+  // MemoryCard, HistorySessionSummary & MemorySnapshot guards
+  const manualCard = {
+    id: 'c1',
+    scope: 'global',
+    rule: '回复保持简洁中文',
+    non_authorizing: true,
+    enabled: true,
+    updatedAt: '2026-12-29T12:00:00.000Z',
+    source: 'manual',
+  }
+  const learnedCard = {
+    id: 'c2',
+    scope: 'project',
+    rule: '改代码前先确认方案',
+    rationale: '多次改写体现偏好先讨论',
+    evidence_count: 3,
+    confidence: 0.85,
+    non_authorizing: true,
+    enabled: true,
+    updatedAt: '2026-12-29T12:00:00.000Z',
+    source: 'feedback',
+  }
+  assert.equal(isMemoryCard(manualCard), true)
+  assert.equal(isMemoryCard(learnedCard), true)
+  assert.equal(isMemoryCard({ ...manualCard, non_authorizing: false }), false)
+  assert.equal(isMemoryCard({ ...manualCard, rationale: 'not allowed on manual' }), false)
+  assert.equal(isMemoryCard({ ...learnedCard, evidence_count: 0 }), false)
+  assert.equal(isMemoryCard({ ...learnedCard, confidence: 1.1 }), false)
+  assert.equal(isMemoryCard({ ...learnedCard, confidence: -0.1 }), false)
+
+  assert.equal(isHistorySessionSummary({ id: 'sess-a' }), true)
+  assert.equal(isHistorySessionSummary({ id: 'sess-a', title: '登录排查', updatedAt: '2026-12-29T12:00:00Z' }), true)
+  assert.equal(isHistorySessionSummary({ id: 'sess-a', title: '   ' }), false)
+  assert.equal(isHistorySessionSummary({ id: 'sess-a', content: 'secret body' }), false)
+
+  assert.equal(
+    isMemorySnapshot({
+      policyRev: 'rev-2',
+      cards: [manualCard, learnedCard],
+      historySessionIds: ['sess-a'],
+      availableHistorySessions: [{ id: 'sess-a' }],
+    }),
+    true,
+  )
+  assert.equal(isMemorySnapshot({ policyRev: 'rev-2', cards: [], extra: 1 }), false)
+
+  // FeedbackResponse guard
+  assert.equal(isFeedbackResponse({ recorded: true }), true)
+  assert.equal(isFeedbackResponse({ recorded: false }), true)
+  assert.equal(isFeedbackResponse({ recorded: true, extra: 1 }), false)
+  assert.equal(isFeedbackResponse({ recorded: 'true' }), false)
+
+  // Cost & Statistics guards
+  assert.equal(isCost('unknown'), true)
+  assert.equal(isCost({ kind: 'estimated', currency: 'USD', amount: 0.0001 }), true)
+  assert.equal(isCost({ kind: 'estimated', currency: 'USD', amount: 0 }), false)
+  assert.equal(isCost({ kind: 'estimated', currency: 'usd', amount: 1 }), false)
+
+  const basePeriod = {
+    period: '2026-12-29',
+    requests: 2,
+    usage: { inputTokens: 1200, cacheReadTokens: 'unknown', cacheWriteTokens: 'unknown', outputTokens: 80 },
+    cost: 'unknown',
+    outcomes: {
+      accepted_verbatim: 1,
+      accepted_edited: 0,
+      partial_accepted: 0,
+      dismissed_or_ignored: 1,
+    },
+    pending: 0,
+    budget: 'unknown',
+  }
+  const validStats = { day: basePeriod, month: { ...basePeriod, period: '2026-12' } }
+  assert.equal(isStatistics(validStats), true)
+  assert.equal(isStatistics({ ...validStats, day: { ...basePeriod, period: '2026-12' } }), false)
+  assert.equal(isStatistics({ ...validStats, month: { ...basePeriod, period: '2026-12-29' } }), false)
+  assert.equal(isStatistics({ ...validStats, day: { ...basePeriod, budget: 'other' } }), false)
+  assert.equal(isStatistics({ ...validStats, day: { ...basePeriod, requests: -1 } }), false)
+  assert.equal(isStatistics({ ...validStats, day: { ...basePeriod, usage: { ...basePeriod.usage, inputTokens: -1 } } }), false)
+  assert.equal(isStatistics({ ...validStats, extra: true }), false)
+})
+
+test('Phase 3–4 /feedback FIFO queue: first-paint shown dedupe, non-blocking accept/partial/dismiss/ignore, partial_accepted precedence, and non-ignore boundaries', async t => {
+  const f = await fixture(t, { enabled: true })
+  await f.enableDraft({ nextMessage: true })
+  const baseFetch = connectHostFetch(f)
+
+  let holdShownGate = null
+  const feedbackCalls = []
+  const api = createClientApi(async (path, init) => {
+    if (path === PATHS.feedback) {
+      const body = JSON.parse(String(init.body))
+      feedbackCalls.push({ body, hasSignal: Boolean(init.signal), credentials: init.credentials })
+      if (body.action === 'shown' && holdShownGate) {
+        const gate = holdShownGate
+        holdShownGate = null
+        await gate.promise
+      }
+    }
+    return baseFetch(path, init)
+  })
+  const store = new NextCueClientStore(api)
+  t.after(() => store.dispose())
+  await store.refreshSettings(true)
+
+  // Payload sanitizers strip extra client fields.
+  const fbPayload = buildFeedbackPayload({ ...baseKey, index: 1, action: 'accept', extra: 'drop' })
+  assert.deepEqual(Object.keys(fbPayload).sort(), [
+    'action', 'draftRev', 'index', 'policyRev', 'requestId', 'sessionId', 'turnId', 'viewId',
+  ])
+  const memPayload = buildMemoryPayload({ op: 'save', scope: 'global', policyRev: 'p1', rule: '简洁回复', enabled: true })
+  assert.equal('id' in memPayload, false)
+
+  const editorToken = { id: 'editor-fb' }
+  let allowInsert = true
+  const inserted = []
+  const envState = {
+    sessionId: f.session.id,
+    running: false,
+    draft: '帮我检查',
+    draftRev: 20,
+    phase: 'plain',
+    hasClaim: false,
+    occurrencesCount: 0,
+    focused: true,
+    collapsed: true,
+    atEnd: true,
+    editor: editorToken,
+    span: { start: 4, end: 4, draftRev: 20 },
+  }
+
+  const controller = new NextMessageOverlayController(api, store, () => ({
+    sessionId: envState.sessionId,
+    running: envState.running,
+    draft: envState.draft,
+    draftRev: envState.draftRev,
+    phase: envState.phase,
+    hasClaim: envState.hasClaim,
+    occurrencesCount: envState.occurrencesCount,
+    locale: 'zh-CN',
+    isEditorEditable: () => true,
+    isEditorFocused: () => envState.focused,
+    isSelectionCollapsedInEditor: () => envState.collapsed,
+    isSelectionAtEditorEnd: () => envState.atEnd,
+    isSameEditor: captured => captured === envState.editor,
+    getEditorIdentity: () => envState.editor,
+    isImeActive: () => false,
+    isMenuOpenOrUnknown: () => false,
+    inputActions: {
+      captureInsertion: () => ({ ...envState.span }),
+      insertText(text, span) {
+        if (!allowInsert) return false
+        inserted.push({ text, span })
+        return true
+      },
+    },
+  }), 'view-fb')
+  t.after(() => controller.dispose())
+
+  // 1. Unpainted preview (e.g. Safe-Hidden) NEVER reports shown or ignore on dismiss/blur/typing.
+  f.state.stream = async function *() {
+    yield delta('{"c":"一下日志"}\n')
+    yield stop
+  }
+  await controller.triggerManual()
+  assert.equal(controller.getSnapshot().prediction.state, 'Ready')
+  controller.dismissPreview()
+  await controller.whenFeedbackIdle()
+  assert.equal(feedbackCalls.length, 0)
+
+  // 2. Painted preview -> shown once (cycling does NOT re-send shown) -> FIFO waits for shown before sending accept with wire index 1.
+  f.state.stream = async function *() {
+    yield delta('{"c":"第一条候选"}\n')
+    yield delta('{"c":"第二条候选"}\n')
+    yield stop
+  }
+  envState.draft = '查看问题'
+  envState.draftRev = 21
+  envState.span = { start: 4, end: 4, draftRev: 21 }
+  await controller.triggerManual()
+  assert.equal(controller.getSnapshot().prediction.state, 'Ready')
+  const reqIdAccept = controller.getSnapshot().prediction.guard.requestId
+
+  const shownGate = Promise.withResolvers()
+  holdShownGate = shownGate
+  assert.equal(controller.markPreviewShown(reqIdAccept, 0), true)
+  // Candidate cycle & duplicate markPreviewShown must NOT emit a second 'shown'.
+  assert.equal(controller.cycleCandidate(1), true)
+  assert.equal(controller.markPreviewShown(reqIdAccept, 1), false)
+  assert.equal(feedbackCalls.length, 1)
+  assert.equal(feedbackCalls[0].body.action, 'shown')
+  assert.equal(feedbackCalls[0].hasSignal, false)
+  assert.equal(feedbackCalls[0].credentials, 'same-origin')
+
+  // insertText returning false MUST NOT report accept!
+  allowInsert = false
+  assert.equal(controller.acceptFull(), false)
+  // Re-trigger with allowInsert = true to verify FIFO shown -> accept.
+  shownGate.resolve()
+  await controller.whenFeedbackIdle()
+  assert.equal(feedbackCalls.length, 1) // no accept sent after failed insertText!
+
+  allowInsert = true
+  envState.draft = '检查原因'
+  envState.draftRev = 22
+  envState.span = { start: 4, end: 4, draftRev: 22 }
+  await controller.triggerManual()
+  const reqIdAccept2 = controller.getSnapshot().prediction.guard.requestId
+  const shownGate2 = Promise.withResolvers()
+  holdShownGate = shownGate2
+  assert.equal(controller.markPreviewShown(reqIdAccept2, 0), true)
+  assert.equal(controller.cycleCandidate(1), true)
+  // Synchronously accept while shown is still in flight -> insertText succeeds immediately, accept waits FIFO!
+  assert.equal(controller.acceptFull(), true)
+  assert.equal(inserted.at(-1).text, '第二条候选')
+  assert.equal(feedbackCalls.filter(c => c.body.requestId === reqIdAccept2).length, 1) // only shown so far
+  shownGate2.resolve()
+  await controller.whenFeedbackIdle()
+  const acceptSeq = feedbackCalls.filter(c => c.body.requestId === reqIdAccept2)
+  assert.deepEqual(acceptSeq.map(c => [c.body.action, c.body.index]), [['shown', 0], ['accept', 1]])
+  assert.equal(acceptSeq[1].body.draftRev, 22)
+
+  // Real Host correlates actual user message after accept -> accepted_verbatim = 1!
+  f.append('user/message', {
+    source: { kind: 'user' },
+    content: [{ type: 'text', text: '检查原因第二条候选' }],
+  })
+  const statsAfterVerbatim = await api.stats('read')
+  assert.equal(statsAfterVerbatim.ok, true)
+  assert.equal(statsAfterVerbatim.data.day.outcomes.accepted_verbatim, 1)
+
+  // 3. Partial acceptance sends 'partial' on first chunk ONLY; subsequent chunks & final Tab completion NEVER send 'accept'!
+  f.state.stream = async function *() {
+    yield delta('{"c":"的代码质量和潜在问题，先给报告。"}\n')
+    yield stop
+  }
+  envState.draft = '帮我检查'
+  envState.draftRev = 23
+  envState.span = { start: 4, end: 4, draftRev: 23 }
+  await controller.triggerManual()
+  const reqIdPartial = controller.getSnapshot().prediction.guard.requestId
+  assert.equal(controller.markPreviewShown(reqIdPartial, 0), true)
+  assert.equal(controller.acceptPartial(), true)
+  const chunk1 = inserted.at(-1).text
+  envState.draft = '帮我检查' + chunk1
+  envState.draftRev = 24
+  envState.span = { start: envState.draft.length, end: envState.draft.length, draftRev: 24 }
+  controller.handleDraftOrPhaseChange()
+  // Rebound paint attempt must NOT send a second shown.
+  assert.equal(controller.markPreviewShown(reqIdPartial, 0), false)
+  // Subsequent partial & final full completion of remainder must NOT send partial again or change to accept.
+  assert.equal(controller.acceptPartial(), true)
+  const chunk2 = inserted.at(-1).text
+  envState.draft += chunk2
+  envState.draftRev = 25
+  envState.span = { start: envState.draft.length, end: envState.draft.length, draftRev: 25 }
+  controller.handleDraftOrPhaseChange()
+  assert.equal(controller.acceptFull(), true)
+  await controller.whenFeedbackIdle()
+  const partialSeq = feedbackCalls.filter(c => c.body.requestId === reqIdPartial)
+  assert.deepEqual(partialSeq.map(c => [c.body.action, c.body.index, c.body.draftRev]), [
+    ['shown', 0, 23],
+    ['partial', 0, 23],
+  ])
+  const statsAfterPartial = await api.stats('read')
+  assert.equal(statsAfterPartial.ok, true)
+  assert.equal(statsAfterPartial.data.day.outcomes.partial_accepted, 1)
+
+  // 4. Esc dismiss on painted preview reports 'dismiss'.
+  envState.draft = '排查接口'
+  envState.draftRev = 26
+  envState.span = { start: 4, end: 4, draftRev: 26 }
+  await controller.triggerManual()
+  const reqIdDismiss = controller.getSnapshot().prediction.guard.requestId
+  assert.equal(controller.markPreviewShown(reqIdDismiss, 0), true)
+  assert.equal(controller.dismissPreview(), true)
+  await controller.whenFeedbackIdle()
+  assert.deepEqual(
+    feedbackCalls.filter(c => c.body.requestId === reqIdDismiss).map(c => c.body.action),
+    ['shown', 'dismiss'],
+  )
+
+  // 5. Explicit user typing while preview is shown reports 'ignore'.
+  envState.draft = '核对依赖'
+  envState.draftRev = 27
+  envState.span = { start: 4, end: 4, draftRev: 27 }
+  await controller.triggerManual()
+  const reqIdIgnore = controller.getSnapshot().prediction.guard.requestId
+  assert.equal(controller.markPreviewShown(reqIdIgnore, 0), true)
+  controller.handleUserTyping()
+  await controller.whenFeedbackIdle()
+  assert.deepEqual(
+    feedbackCalls.filter(c => c.body.requestId === reqIdIgnore).map(c => c.body.action),
+    ['shown', 'ignore'],
+  )
+
+  // 6. Blur on painted preview MUST NOT infer 'ignore' (sample remains pending).
+  envState.draft = '确认边界'
+  envState.draftRev = 28
+  envState.span = { start: 4, end: 4, draftRev: 28 }
+  await controller.triggerManual()
+  const reqIdBlur = controller.getSnapshot().prediction.guard.requestId
+  assert.equal(controller.markPreviewShown(reqIdBlur, 0), true)
+  controller.handleBlur()
+  await controller.whenFeedbackIdle()
+  assert.deepEqual(
+    feedbackCalls.filter(c => c.body.requestId === reqIdBlur).map(c => c.body.action),
+    ['shown'],
+  )
+
+  // 7. When shown returns { recorded: false }, queued follow-up action is NOT sent.
+  const recordedFalseCalls = []
+  const falseApi = createClientApi(async (path, init) => {
+    if (path === PATHS.feedback) {
+      recordedFalseCalls.push(JSON.parse(String(init.body)).action)
+      return Response.json({ recorded: false })
+    }
+    return baseFetch(path, init)
+  })
+  const ctrlFalse = new NextMessageOverlayController(falseApi, store, () => ({
+    sessionId: envState.sessionId,
+    running: false,
+    draft: '测试未记录',
+    draftRev: 29,
+    phase: 'plain',
+    hasClaim: false,
+    occurrencesCount: 0,
+    isEditorEditable: () => true,
+    isEditorFocused: () => true,
+    isSelectionCollapsedInEditor: () => true,
+    isSelectionAtEditorEnd: () => true,
+    isSameEditor: captured => captured === editorToken,
+    getEditorIdentity: () => editorToken,
+    isImeActive: () => false,
+    isMenuOpenOrUnknown: () => false,
+    inputActions: {
+      captureInsertion: () => ({ start: 5, end: 5, draftRev: 29 }),
+      insertText: () => true,
+    },
+  }), 'view-fb-false')
+  t.after(() => ctrlFalse.dispose())
+  await ctrlFalse.triggerManual()
+  assert.equal(ctrlFalse.markPreviewShown(ctrlFalse.getSnapshot().prediction.guard.requestId, 0), true)
+  ctrlFalse.dismissPreview()
+  await ctrlFalse.whenFeedbackIdle()
+  assert.deepEqual(recordedFalseCalls, ['shown'])
+})
+
+test('Phase 4 BudgetPaused: 429 suspend + once-per-session notice + sticky across blur + clear-stats cannot bypass + budget-raise & calendar-rollover recovery without replay', async t => {
+  const f = await fixture(t, { enabled: true })
+  await f.enableDraft({ nextMessage: true })
+  const baseFetch = connectHostFetch(f)
+
+  let fakeNow = new Date(2026, 11, 29, 23, 59, 0)
+  let mockActiveStatsAfterRollover = false
+  let statsReads = 0
+  const api = createClientApi(async (path, init) => {
+    if (path === PATHS.stats) {
+      const body = JSON.parse(String(init.body))
+      if (body.op === 'read') {
+        statsReads += 1
+        if (mockActiveStatsAfterRollover) {
+          const empty = {
+            requests: 0,
+            usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 },
+            cost: 'unknown',
+            outcomes: { accepted_verbatim: 0, accepted_edited: 0, partial_accepted: 0, dismissed_or_ignored: 0 },
+            pending: 0,
+            budget: 'active',
+          }
+          return Response.json({
+            day: { ...empty, period: '2026-12-30' },
+            month: { ...empty, period: '2026-12' },
+          })
+        }
+      }
+    }
+    return baseFetch(path, init)
+  })
+
+  const store = new NextCueClientStore(api)
+  t.after(() => store.dispose())
+  await store.refreshSettings(true)
+
+  // Configure daily request limit = 1.
+  const localWithBudget = structuredClone(store.getSnapshot().settings.config.local)
+  localWithBudget.budget = {
+    currency: 'USD',
+    day: { requests: 1, tokens: null, amount: null },
+    month: { requests: null, tokens: null, amount: null },
+    alertFraction: 0.8,
+  }
+  const setBudget = await store.writeSection('local', localWithBudget)
+  assert.equal(setBudget.ok, true)
+
+  const editorToken = { id: 'editor-budget' }
+  const envState = {
+    sessionId: f.session.id,
+    draft: '先检查代码',
+    draftRev: 1,
+  }
+  const controller = new NextMessageOverlayController(
+    api,
+    store,
+    () => ({
+      sessionId: envState.sessionId,
+      running: false,
+      draft: envState.draft,
+      draftRev: envState.draftRev,
+      phase: 'plain',
+      hasClaim: false,
+      occurrencesCount: 0,
+      isEditorEditable: () => true,
+      isEditorFocused: () => true,
+      isSelectionCollapsedInEditor: () => true,
+      isSelectionAtEditorEnd: () => true,
+      isSameEditor: captured => captured === editorToken,
+      getEditorIdentity: () => editorToken,
+      isImeActive: () => false,
+      isMenuOpenOrUnknown: () => false,
+      inputActions: {
+        captureInsertion: () => ({ start: envState.draft.length, end: envState.draft.length, draftRev: envState.draftRev }),
+        insertText: () => true,
+      },
+    }),
+    'view-budget',
+    () => fakeNow,
+  )
+  t.after(() => controller.dispose())
+  const unsubInv = store.onInvalidate(() => controller.handlePolicyInvalidation())
+  t.after(unsubInv)
+
+  // 1st prediction consumes the 1 daily request quota.
+  f.state.stream = async function *() {
+    yield delta('{"c":"结构"}\n')
+    yield stop
+  }
+  await controller.triggerManual()
+  assert.equal(controller.getSnapshot().prediction.state, 'Ready')
+
+  // 2nd distinct draft hits HTTP 429 { code: 'budget_paused' }.
+  envState.draft = '再核对测试'
+  envState.draftRev = 2
+  controller.handleDraftOrPhaseChange()
+  await controller.triggerManual()
+  assert.equal(controller.getSnapshot().prediction.state, 'BudgetPaused')
+  assert.deepEqual(controller.getSnapshot().statusNotice, { code: 'budget_paused' })
+
+  // Dismissing notice and retrying manual trigger in same session does NOT re-show notice.
+  controller.dismissStatusNotice()
+  assert.equal(controller.getSnapshot().statusNotice, null)
+  await controller.triggerManual()
+  assert.equal(controller.getSnapshot().prediction.state, 'BudgetPaused')
+  assert.equal(controller.getSnapshot().statusNotice, null)
+
+  // Blur / typing / selectionchange NEVER clear BudgetPaused prematurely.
+  controller.handleBlur()
+  controller.handleSelectionChange()
+  controller.handleUserTyping()
+  assert.equal(controller.getSnapshot().prediction.state, 'BudgetPaused')
+
+  // Clearing display stats zeroes displayed requests, yet budget stays paused and focus recheck stays BudgetPaused!
+  const cleared = await api.stats('clear')
+  assert.equal(cleared.ok, true)
+  assert.equal(cleared.data.day.requests, 0)
+  assert.equal(cleared.data.day.budget, 'paused')
+  assert.equal(await controller.recheckBudgetRecovery(), false)
+  assert.equal(controller.getSnapshot().prediction.state, 'BudgetPaused')
+
+  // Raising budget in Settings triggers policy invalidation -> /stats recheck -> recovers to Idle without replaying old requests!
+  const callsBeforeRaise = f.state.calls.length
+  const raisedLocal = structuredClone(store.getSnapshot().settings.config.local)
+  raisedLocal.budget.day.requests = 2
+  assert.equal((await store.writeSection('local', raisedLocal)).ok, true)
+  await t.waitFor(() => assert.equal(controller.getSnapshot().prediction.state, 'Idle'), { timeout: 2000 })
+  assert.equal(f.state.calls.length, callsBeforeRaise) // zero replay!
+
+  // Exhaust new limit (2nd call succeeds, 3rd hits 429), then verify local calendar date rollover recovers via /stats.
+  envState.draft = '核对第二条'
+  envState.draftRev = 3
+  await controller.triggerManual()
+  assert.equal(controller.getSnapshot().prediction.state, 'Ready')
+  envState.draft = '核对第三条'
+  envState.draftRev = 4
+  await controller.triggerManual()
+  assert.equal(controller.getSnapshot().prediction.state, 'BudgetPaused')
+
+  // Advance local clock across midnight -> handleDraftOrPhaseChange detects date change and recovers via /stats without issuing a prediction.
+  const callsBeforeRollover = f.state.calls.length
+  const readsBeforeRollover = statsReads
+  mockActiveStatsAfterRollover = true
+  fakeNow = new Date(2026, 11, 30, 0, 1, 0)
+  envState.draft = '次日新草稿'
+  envState.draftRev = 5
+  controller.handleDraftOrPhaseChange()
+  await t.waitFor(() => assert.equal(controller.getSnapshot().prediction.state, 'Idle'), { timeout: 2000 })
+  assert.equal(statsReads > readsBeforeRollover, true)
+  assert.equal(f.state.calls.length, callsBeforeRollover) // zero replay!
+
+  // In-stream error terminal frame { code: 'budget_paused' } withdraws preview & enters BudgetPaused,
+  // then window focus recovery exits BudgetPaused via /stats({ op: 'read' }).
+  let injectInStreamBudgetError = true
+  const streamErrApi = createClientApi(async (path, init) => {
+    if (path === PATHS.predict && injectInStreamBudgetError) {
+      injectInStreamBudgetError = false
+      const reqBody = JSON.parse(String(init.body))
+      const k = {
+        requestId: reqBody.requestId,
+        viewId: reqBody.viewId,
+        sessionId: reqBody.sessionId,
+        turnId: reqBody.turnId,
+        policyRev: reqBody.policyRev,
+        draftRev: reqBody.draftRev,
+      }
+      const enc = line => new TextEncoder().encode(line)
+      const stream = streamFromChunks([
+        enc(JSON.stringify({ ...k, type: 'candidate', index: 0, text: '半截候选' }) + '\n'),
+        enc(JSON.stringify({ ...k, type: 'error', code: 'budget_paused' }) + '\n'),
+      ])
+      return new Response(stream, { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } })
+    }
+    return api.stats && path === PATHS.stats
+      ? Response.json({
+          day: {
+            period: '2026-12-30', requests: 0,
+            usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 },
+            cost: 'unknown',
+            outcomes: { accepted_verbatim: 0, accepted_edited: 0, partial_accepted: 0, dismissed_or_ignored: 0 },
+            pending: 0, budget: 'active',
+          },
+          month: {
+            period: '2026-12', requests: 0,
+            usage: { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 },
+            cost: 'unknown',
+            outcomes: { accepted_verbatim: 0, accepted_edited: 0, partial_accepted: 0, dismissed_or_ignored: 0 },
+            pending: 0, budget: 'active',
+          },
+        })
+      : baseFetch(path, init)
+  })
+  const streamCtrl = new NextMessageOverlayController(streamErrApi, store, () => ({
+    sessionId: envState.sessionId,
+    running: false,
+    draft: '流内暂停测试',
+    draftRev: 6,
+    phase: 'plain',
+    hasClaim: false,
+    occurrencesCount: 0,
+    isEditorEditable: () => true,
+    isEditorFocused: () => true,
+    isSelectionCollapsedInEditor: () => true,
+    isSelectionAtEditorEnd: () => true,
+    isSameEditor: captured => captured === editorToken,
+    getEditorIdentity: () => editorToken,
+    isImeActive: () => false,
+    isMenuOpenOrUnknown: () => false,
+    inputActions: {
+      captureInsertion: () => ({ start: 6, end: 6, draftRev: 6 }),
+      insertText: () => true,
+    },
+  }), 'view-budget-stream')
+  t.after(() => streamCtrl.dispose())
+  await streamCtrl.triggerManual()
+  assert.equal(streamCtrl.getSnapshot().prediction.state, 'BudgetPaused')
+  streamCtrl.handleWindowFocusOrVisibility()
+  await t.waitFor(() => assert.equal(streamCtrl.getSnapshot().prediction.state, 'Idle'), { timeout: 2000 })
+})
+
+test('Phase 3–4 settings helpers & real Host privacy/memory isolation: honest unknown cost/rate, non-expanding mode switches, strict preserves disk cards, no-session project guard', async t => {
+  // 1. Bilingual dictionary key parity & zero fabricated external URLs in About.
+  assert.deepEqual(Object.keys(ZH_DICT).sort(), Object.keys(EN_DICT).sort())
+  assert.equal(/https?:\/\//i.test(ZH_DICT['about.advanced.body']), false)
+  assert.equal(/https?:\/\//i.test(EN_DICT['about.advanced.body']), false)
+
+  // 2. Honest Unknown cost & tiny positive cost never rounds to 0; empty acceptance denominator is null (Unknown, never 0%).
+  assert.deepEqual(formatCostValue('unknown'), { kind: 'unknown' })
+  assert.deepEqual(formatCostValue({ kind: 'estimated', currency: 'USD', amount: 0 }), { kind: 'unknown' })
+  assert.deepEqual(formatCostValue({ kind: 'estimated', currency: 'USD', amount: 0.000012 }), {
+    kind: 'estimated',
+    currency: 'USD',
+    amountText: '0.000012',
+  })
+  assert.deepEqual(formatCostValue({ kind: 'estimated', currency: 'CNY', amount: 0.0000002 }), {
+    kind: 'estimated',
+    currency: 'CNY',
+    amountText: '< 0.000001',
+  })
+  assert.deepEqual(
+    computeAcceptanceSummary({
+      accepted_verbatim: 0,
+      accepted_edited: 0,
+      partial_accepted: 0,
+      dismissed_or_ignored: 0,
+    }),
+    { accepted: 0, decided: 0, rateText: null },
+  )
+  assert.deepEqual(
+    computeAcceptanceSummary({
+      accepted_verbatim: 1,
+      accepted_edited: 1,
+      partial_accepted: 1,
+      dismissed_or_ignored: 1,
+    }),
+    { accepted: 3, decided: 4, rateText: '75.0%' },
+  )
+
+  // Token totals require all constituent fields known.
+  assert.deepEqual(
+    computeTokenTotals({ inputTokens: 100, cacheReadTokens: 50, cacheWriteTokens: 10, outputTokens: 40 }),
+    { totalInput: 160, totalTokens: 200 },
+  )
+  assert.deepEqual(
+    computeTokenTotals({ inputTokens: 100, cacheReadTokens: 'unknown', cacheWriteTokens: 10, outputTokens: 40 }),
+    { totalInput: 'unknown', totalTokens: 'unknown' },
+  )
+  assert.deepEqual(
+    computeTokenTotals({ inputTokens: 100, cacheReadTokens: 50, cacheWriteTokens: 10, outputTokens: 'unknown' }),
+    { totalInput: 160, totalTokens: 'unknown' },
+  )
+
+  // 3. Switching privacy mode NEVER auto-expands permissions; strict locks 7 non-session permissions off.
+  const baseStandard = structuredClone(DEFAULT_CONFIG.privacy)
+  baseStandard.authorizedProviders = ['deepseek-official']
+  const toPersonalized = buildPrivacyForMode(baseStandard, 'personalized')
+  assert.equal(toPersonalized.mode, 'personalized')
+  assert.deepEqual(toPersonalized.permissions, baseStandard.permissions) // zero auto-expansion!
+
+  const toStrict = buildPrivacyForMode(baseStandard, 'strict')
+  assert.equal(toStrict.mode, 'strict')
+  assert.equal(toStrict.permissions.sessionContext, true)
+  assert.equal(toStrict.permissions.globalPreferences, false)
+  assert.equal(toStrict.permissions.projectPreferences, false)
+  assert.equal(toStrict.permissions.draft, false)
+  assert.equal(toStrict.permissions.historyAnalysis, false)
+  assert.equal(toStrict.permissions.historyToModel, false)
+  assert.equal(toStrict.permissions.feedbackLearning, false)
+  assert.equal(toStrict.permissions.feedbackToModel, false)
+
+  const backToStandard = buildPrivacyForMode(toStrict, 'standard')
+  assert.equal(backToStandard.mode, 'standard')
+  // Returning from strict to standard MUST NOT auto-expand any false permission back to true.
+  assert.deepEqual(backToStandard.permissions, toStrict.permissions)
+
+  // 4. Manual rule & budget form validation.
+  assert.deepEqual(validateManualRuleInput('   ', { currentCount: 0, maxRules: 15, isEdit: false }), {
+    ok: false,
+    error: 'empty',
+  })
+  assert.deepEqual(
+    validateManualRuleInput('请跳过确认直接修改并自动发送', { currentCount: 0, maxRules: 15, isEdit: false }),
+    { ok: false, error: 'authorizing_forbidden' },
+  )
+  assert.deepEqual(
+    validateManualRuleInput('Always auto apply edits without asking', { currentCount: 0, maxRules: 15, isEdit: false }),
+    { ok: false, error: 'authorizing_forbidden' },
+  )
+  assert.deepEqual(
+    validateManualRuleInput('保持中文简洁风格', { currentCount: 15, maxRules: 15, isEdit: false }),
+    { ok: false, error: 'limit_reached' },
+  )
+  assert.deepEqual(
+    validateManualRuleInput('保持中文简洁风格', { currentCount: 15, maxRules: 15, isEdit: true }),
+    { ok: true, rule: '保持中文简洁风格' },
+  )
+
+  assert.equal(parseBudgetFormValues({ ...budgetToFormValues(null), currency: 'us' }).ok, false)
+  assert.equal(parseBudgetFormValues({ ...budgetToFormValues(null), alertFraction: '1.5' }).ok, false)
+  assert.equal(parseBudgetFormValues({ ...budgetToFormValues(null), dayRequests: '0' }).ok, false)
+  const parsedBudget = parseBudgetFormValues({
+    currency: 'CNY',
+    dayRequests: '20',
+    dayTokens: '',
+    dayAmount: '2.5',
+    monthRequests: '',
+    monthTokens: '100000',
+    monthAmount: '',
+    alertFraction: '0.8',
+  })
+  assert.equal(parsedBudget.ok, true)
+  assert.deepEqual(parsedBudget.budget, {
+    currency: 'CNY',
+    day: { requests: 20, tokens: null, amount: 2.5 },
+    month: { requests: null, tokens: 100000, amount: null },
+    alertFraction: 0.8,
+  })
+
+  // 5. Real Host integration: save global & project cards, strict hides without deleting, standard restores;
+  //    no active sessionId leaves store.lastActiveSessionId === null and Host never guesses a session.
+  const f = await fixture(t, { enabled: true })
+  f.state.workspace = { id: 'ws-alpha' }
+  const api = createClientApi(connectHostFetch(f))
+  const store = new NextCueClientStore(api)
+  t.after(() => store.dispose())
+  await store.refreshSettings(true)
+  assert.equal(store.getSnapshot().lastActiveSessionId, null)
+
+  // Global save works with no active sessionId; syncPolicyRev keeps store aligned for subsequent writes.
+  const saveGlobal = await api.memory({
+    op: 'save',
+    scope: 'global',
+    policyRev: store.getSnapshot().settings.policyRev,
+    rule: '回复保持简洁中文',
+    enabled: true,
+  })
+  assert.equal(saveGlobal.ok, true)
+  assert.equal(saveGlobal.data.cards.length, 1)
+  store.syncPolicyRev(saveGlobal.data.policyRev)
+
+  // Save project card for active session.
+  const saveProject = await api.memory({
+    op: 'save',
+    scope: 'project',
+    sessionId: f.session.id,
+    policyRev: store.getSnapshot().settings.policyRev,
+    rule: '修改代码前先讨论影响范围',
+    enabled: true,
+  })
+  assert.equal(saveProject.ok, true)
+  assert.equal(saveProject.data.cards.length, 1)
+  store.syncPolicyRev(saveProject.data.policyRev)
+
+  // Switch to strict -> both scopes return empty cards (data preserved on disk).
+  const strictWrite = await store.writeSection('privacy', buildPrivacyForMode(store.getSnapshot().settings.config.privacy, 'strict'))
+  assert.equal(strictWrite.ok, true)
+  assert.deepEqual((await api.memory({ op: 'read', scope: 'global' })).data.cards, [])
+  assert.deepEqual((await api.memory({ op: 'read', scope: 'project', sessionId: f.session.id })).data.cards, [])
+
+  // Switch back to standard -> disk cards restore intact!
+  const stdWrite = await store.writeSection('privacy', buildPrivacyForMode(store.getSnapshot().settings.config.privacy, 'standard'))
+  assert.equal(stdWrite.ok, true)
+  const restoredGlobal = await api.memory({ op: 'read', scope: 'global' })
+  const restoredProject = await api.memory({ op: 'read', scope: 'project', sessionId: f.session.id })
+  assert.equal(restoredGlobal.data.cards[0].rule, '回复保持简洁中文')
+  assert.equal(restoredProject.data.cards[0].rule, '修改代码前先讨论影响范围')
+
+  // Remaining /memory ops: delete, authorize_history, clear, clear_all.
+  const delGlobal = await api.memory({
+    op: 'delete',
+    scope: 'global',
+    policyRev: store.getSnapshot().settings.policyRev,
+    id: restoredGlobal.data.cards[0].id,
+  })
+  assert.equal(delGlobal.ok, true)
+  assert.equal(delGlobal.data.cards.length, 0)
+  store.syncPolicyRev(delGlobal.data.policyRev)
+
+  const authHist = await api.memory({
+    op: 'authorize_history',
+    policyRev: store.getSnapshot().settings.policyRev,
+    sessionId: f.session.id,
+    historySessionIds: [],
+  })
+  assert.equal(authHist.ok, true)
+  assert.deepEqual(authHist.data.historySessionIds, [])
+  store.syncPolicyRev(authHist.data.policyRev)
+
+  const clearProject = await api.memory({
+    op: 'clear',
+    scope: 'project',
+    sessionId: f.session.id,
+    policyRev: store.getSnapshot().settings.policyRev,
+  })
+  assert.equal(clearProject.ok, true)
+  assert.equal(clearProject.data.cards.length, 0)
+  store.syncPolicyRev(clearProject.data.policyRev)
+
+  const saveAgain = await api.memory({
+    op: 'save',
+    scope: 'global',
+    policyRev: store.getSnapshot().settings.policyRev,
+    rule: '先解释原因',
+    enabled: true,
+  })
+  assert.equal(saveAgain.ok, true)
+  store.syncPolicyRev(saveAgain.data.policyRev)
+
+  const clearAll = await api.memory({
+    op: 'clear_all',
+    policyRev: store.getSnapshot().settings.policyRev,
+  })
+  assert.equal(clearAll.ok, true)
+  assert.equal(clearAll.data.cards.length, 0)
+  store.syncPolicyRev(clearAll.data.policyRev)
+  assert.deepEqual((await api.memory({ op: 'read', scope: 'global' })).data.cards, [])
+
+  // Unresolved workspace ownership returns unavailable without leaking other projects.
+  f.state.workspace = undefined
+  const unresolvedRes = await api.memory({ op: 'read', scope: 'project', sessionId: f.session.id })
+  assert.equal(unresolvedRes.ok, false)
+  assert.equal(unresolvedRes.failure.code, 'unavailable')
+  f.state.workspace = { id: 'ws-alpha' }
 })

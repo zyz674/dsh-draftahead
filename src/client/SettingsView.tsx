@@ -1,14 +1,19 @@
-// Phase 2 settings.section ('nextcue'): read-only conflict banner, General (draft switches + debounce + candidates),
-// Models & Performance (follow/fixed route, 4 presets + custom params, provider grants & same-provider fallback),
-// and per-platform Shortcuts (recording, validation, unbind, reset, optional host describeBinding advisory).
+// Complete 7-section single-page native settings.section ('nextcue', Phases 1–4):
+// 1. General  2. Models & Performance  3. Personalization  4. Shortcuts
+// 5. Usage & Budget  6. Privacy & Data  7. About
 import React from './react.ts'
-import { ACTIONS, DEFAULT_SHORTCUTS, LIMITS, PLATFORMS } from '../shared/constants.ts'
+import { ACTIONS, DEFAULT_SHORTCUTS, LIMITS, OUTCOMES, PLATFORMS } from '../shared/constants.ts'
 import type {
+  HistorySessionSummary,
   LineConfig,
+  MemoryCard,
   ModelChoice,
   NextCueConfig,
+  Permissions,
   Platform,
+  PrivacyMode,
   ShortcutAction,
+  Statistics,
 } from '../shared/contracts.ts'
 import type { NextCueClientApi } from './api.ts'
 import type { PluginConflictMonitor } from './conflicts.ts'
@@ -25,6 +30,19 @@ import {
   validateShortcutBinding,
   type ShortcutAdvisory,
 } from './keymap.ts'
+import {
+  budgetToFormValues,
+  buildPrivacyForMode,
+  computeAcceptanceSummary,
+  computeTokenTotals,
+  formatCostValue,
+  formatTokenReading,
+  NEXTCUE_LICENSE,
+  NEXTCUE_VERSION,
+  parseBudgetFormValues,
+  validateManualRuleInput,
+  type BudgetFormValues,
+} from './settings-helpers.ts'
 import type { NextCueClientStore } from './store.ts'
 
 type BannerState =
@@ -33,9 +51,30 @@ type BannerState =
   | null
 
 type PerformanceMode = LineConfig['performance']
+type MemoryScopeTab = 'global' | 'project'
+type StatsPeriodTab = 'day' | 'month'
+type PermissionKey = keyof Permissions
+
+type ScopeMemoryState = {
+  readonly status: 'loading' | 'ready' | 'no_session' | 'unavailable' | 'error'
+  readonly cards: readonly MemoryCard[]
+  readonly historySessionIds: readonly string[]
+  readonly availableHistorySessions: readonly HistorySessionSummary[]
+}
 
 const PERFORMANCE_MODES: readonly PerformanceMode[] = ['fast', 'balanced', 'quality', 'custom']
 const CANDIDATE_COUNTS: readonly (1 | 2 | 3)[] = [1, 2, 3]
+const PRIVACY_MODES: readonly PrivacyMode[] = ['strict', 'standard', 'personalized']
+const PERMISSION_KEYS: readonly PermissionKey[] = [
+  'sessionContext',
+  'globalPreferences',
+  'projectPreferences',
+  'draft',
+  'historyAnalysis',
+  'historyToModel',
+  'feedbackLearning',
+  'feedbackToModel',
+]
 
 function uniqueProviders(choices: readonly ModelChoice[], current: ModelChoice | null): string[] {
   const seen = new Set<string>()
@@ -80,6 +119,13 @@ export function eligibleFallbacksFor(
   )
 }
 
+function budgetBadgeClass(status: Statistics['day']['budget']): string {
+  if (status === 'paused') return 'nextcue-badge nextcue-badge-danger'
+  if (status === 'warning' || status === 'unknown') return 'nextcue-badge nextcue-badge-warn'
+  if (status === 'active') return 'nextcue-badge nextcue-badge-ok'
+  return 'nextcue-badge'
+}
+
 export type SettingsViewServices = {
   readonly conflictMonitor?: PluginConflictMonitor | undefined
   readonly getHostShortcuts?: (() => ShortcutsClientService | undefined) | undefined
@@ -105,10 +151,28 @@ export function createSettingsView(
       choices: ModelChoice[]
       error: boolean
     }>({ loading: true, current: null, choices: [], error: false })
+    const [globalMemory, setGlobalMemory] = React.useState<ScopeMemoryState>({
+      status: 'loading',
+      cards: [],
+      historySessionIds: [],
+      availableHistorySessions: [],
+    })
+    const [projectMemory, setProjectMemory] = React.useState<ScopeMemoryState>({
+      status: 'no_session',
+      cards: [],
+      historySessionIds: [],
+      availableHistorySessions: [],
+    })
+    const [statsState, setStatsState] = React.useState<{
+      loading: boolean
+      data: Statistics | null
+      error: boolean
+    }>({ loading: true, data: null, error: false })
+
     const [busy, setBusy] = React.useState(false)
     const [banner, setBanner] = React.useState<BannerState>(null)
 
-    // General / Model local form state
+    // General & Models form state
     const [debounceInput, setDebounceInput] = React.useState(String(LIMITS.debounceMs))
     const [fixedModelKey, setFixedModelKey] = React.useState('')
     const [selectedFallback, setSelectedFallback] = React.useState('')
@@ -120,12 +184,34 @@ export function createSettingsView(
       timeoutMs: String(LIMITS.timeoutMs),
     })
 
+    // Personalization state
+    const [memoryTab, setMemoryTab] = React.useState<MemoryScopeTab>('global')
+    const [newRuleText, setNewRuleText] = React.useState('')
+    const [memoryError, setMemoryError] = React.useState<string | null>(null)
+    const [editingCardId, setEditingCardId] = React.useState<string | null>(null)
+    const [editingRuleText, setEditingRuleText] = React.useState('')
+    const [limitsForm, setLimitsForm] = React.useState({
+      maxGlobalRules: String(LIMITS.rulesPerScope),
+      maxProjectRules: String(LIMITS.rulesPerScope),
+    })
+    const [confirmClear, setConfirmClear] = React.useState<
+      'scope' | 'all' | 'privacy_all' | 'stats' | null
+    >(null)
+
     // Shortcuts UI state
     const [selectedPlatform, setSelectedPlatform] = React.useState<Platform>(() => detectPlatform())
     const [recordingAction, setRecordingAction] = React.useState<ShortcutAction | null>(null)
     const [shortcutError, setShortcutError] = React.useState<string | null>(null)
     const [shortcutAdvisory, setShortcutAdvisory] = React.useState<ShortcutAdvisory | null>(null)
     const recorderBtnRef = React.useRef<HTMLButtonElement | null>(null)
+
+    // Usage & Budget UI state
+    const [statsPeriod, setStatsPeriod] = React.useState<StatsPeriodTab>('day')
+    const [budgetForm, setBudgetForm] = React.useState<BudgetFormValues>(() => budgetToFormValues(null))
+    const [budgetError, setBudgetError] = React.useState<string | null>(null)
+
+    // Privacy history allowlist selection state
+    const [selectedHistoryIds, setSelectedHistoryIds] = React.useState<string[]>([])
 
     React.useEffect(() => {
       const unsubStore = store.subscribe(() => {
@@ -142,19 +228,99 @@ export function createSettingsView(
       }
     }, [conflictMonitor])
 
+    const readWithTransientRetry = React.useCallback(
+      async <T,>(
+        readFn: () => Promise<import('./api.ts').ApiResult<T>>,
+      ): Promise<import('./api.ts').ApiResult<T>> => {
+        let res = await readFn()
+        if (
+          !res.ok &&
+          (res.status === 409 || res.status === 503 || res.failure?.code === 'stale')
+        ) {
+          await new Promise<void>(resolve => setTimeout(resolve, 140))
+          res = await readFn()
+        }
+        return res
+      },
+      [],
+    )
+
+    const refreshMemory = React.useCallback(
+      async (sessionId?: string | null) => {
+        const sid = sessionId ?? store.getSnapshot().lastActiveSessionId
+        const [globalRes, projectRes] = await Promise.all([
+          readWithTransientRetry(() => api.memory({ op: 'read', scope: 'global' })),
+          sid
+            ? readWithTransientRetry(() => api.memory({ op: 'read', scope: 'project', sessionId: sid }))
+            : Promise.resolve(null),
+        ])
+
+        if (globalRes.ok) {
+          setGlobalMemory({
+            status: 'ready',
+            cards: globalRes.data.cards,
+            historySessionIds: [],
+            availableHistorySessions: [],
+          })
+        } else {
+          setGlobalMemory({
+            status: 'error',
+            cards: [],
+            historySessionIds: [],
+            availableHistorySessions: [],
+          })
+        }
+
+        if (!sid) {
+          setProjectMemory({
+            status: 'no_session',
+            cards: [],
+            historySessionIds: [],
+            availableHistorySessions: [],
+          })
+          setSelectedHistoryIds([])
+        } else if (projectRes && projectRes.ok) {
+          const allowlist = projectRes.data.historySessionIds ?? []
+          setProjectMemory({
+            status: 'ready',
+            cards: projectRes.data.cards,
+            historySessionIds: allowlist,
+            availableHistorySessions: projectRes.data.availableHistorySessions ?? [],
+          })
+          setSelectedHistoryIds(allowlist)
+        } else {
+          setProjectMemory({
+            status: projectRes?.failure?.code === 'unavailable' ? 'unavailable' : 'error',
+            cards: [],
+            historySessionIds: [],
+            availableHistorySessions: [],
+          })
+          setSelectedHistoryIds([])
+        }
+      },
+      [api, readWithTransientRetry, store],
+    )
+
+    const refreshStats = React.useCallback(async () => {
+      setStatsState(prev => ({ ...prev, loading: true, error: false }))
+      const res = await readWithTransientRetry(() => api.stats('read'))
+      if (res.ok) {
+        setStatsState({ loading: false, data: res.data, error: false })
+      } else {
+        setStatsState(prev => ({ ...prev, loading: false, error: true }))
+      }
+    }, [api, readWithTransientRetry])
+
     const loadAll = React.useCallback(async () => {
       const sid = store.getSnapshot().lastActiveSessionId ?? undefined
       setModelsState(prev => ({ ...prev, loading: true, error: false }))
-      const tasks: [
-        Promise<unknown>,
-        Promise<Awaited<ReturnType<NextCueClientApi['fetchModels']>>>,
-        Promise<unknown>,
-      ] = [
+      const [, modelsRes] = await Promise.all([
         store.refreshSettings(true),
-        api.fetchModels(sid),
+        readWithTransientRetry(() => api.fetchModels(sid)),
+        refreshMemory(sid),
+        refreshStats(),
         conflictMonitor ? conflictMonitor.refresh().catch(() => null) : Promise.resolve(null),
-      ]
-      const [, modelsRes] = await Promise.all(tasks)
+      ])
       if (modelsRes.ok) {
         setModelsState({
           loading: false,
@@ -165,7 +331,7 @@ export function createSettingsView(
       } else {
         setModelsState(prev => ({ ...prev, loading: false, error: true }))
       }
-    }, [conflictMonitor])
+    }, [api, conflictMonitor, readWithTransientRetry, refreshMemory, refreshStats, store])
 
     React.useEffect(() => {
       void loadAll()
@@ -175,6 +341,7 @@ export function createSettingsView(
     const config = settings?.config
     const canEditLine = settings?.canEditLine ?? false
     const currentModel = modelsState.current
+    const activeSessionId = storeSnap.lastActiveSessionId
 
     // Sync local form fields whenever persisted config changes.
     React.useEffect(() => {
@@ -186,6 +353,11 @@ export function createSettingsView(
         temperature: config.local.custom.temperature === null ? '' : String(config.local.custom.temperature),
         timeoutMs: String(config.local.custom.timeoutMs),
       })
+      setLimitsForm({
+        maxGlobalRules: String(config.local.maxGlobalRules),
+        maxProjectRules: String(config.local.maxProjectRules),
+      })
+      setBudgetForm(budgetToFormValues(config.local.budget))
       if (config.line.performance === 'custom') {
         setCustomOpen(true)
       }
@@ -202,7 +374,7 @@ export function createSettingsView(
       }
     }, [config, modelsState.choices])
 
-    // Focus the active shortcut recorder button so pressing Tab/Escape/arrows goes directly into capture.
+    // Focus active shortcut recorder button so Tab/Escape/arrows route directly into capture.
     React.useEffect(() => {
       if (recordingAction && recorderBtnRef.current) {
         recorderBtnRef.current.focus()
@@ -270,7 +442,10 @@ export function createSettingsView(
       }
     }
 
-    const writeLocalConfig = async (nextLocal: NextCueConfig['local']) => {
+    const writeLocalConfig = async (
+      nextLocal: NextCueConfig['local'],
+      opts?: { readonly refreshAfterStats?: boolean; readonly refreshAfterMemory?: boolean },
+    ) => {
       if (!config || busy) return false
       setBusy(true)
       setBanner(null)
@@ -280,6 +455,12 @@ export function createSettingsView(
           reportWriteFailure(res.stale, res.failure?.code)
           return false
         }
+        if (opts?.refreshAfterStats) {
+          await refreshStats()
+        }
+        if (opts?.refreshAfterMemory) {
+          await refreshMemory()
+        }
         setBanner({ kind: 'info', text: t('status.saved') })
         return true
       } finally {
@@ -287,7 +468,10 @@ export function createSettingsView(
       }
     }
 
-    const writePrivacyConfig = async (nextPrivacy: NextCueConfig['privacy']) => {
+    const writePrivacyConfig = async (
+      nextPrivacy: NextCueConfig['privacy'],
+      opts?: { readonly refreshAfterMemory?: boolean },
+    ) => {
       if (!config || busy) return false
       setBusy(true)
       setBanner(null)
@@ -296,6 +480,9 @@ export function createSettingsView(
         if (!res.ok) {
           reportWriteFailure(res.stale, res.failure?.code)
           return false
+        }
+        if (opts?.refreshAfterMemory) {
+          await refreshMemory()
         }
         setBanner({ kind: 'info', text: t('status.saved') })
         return true
@@ -324,18 +511,6 @@ export function createSettingsView(
       } finally {
         setBusy(false)
       }
-    }
-
-    const handleToggleDraftPermission = async (checked: boolean) => {
-      if (!config || config.privacy.mode === 'strict' || busy) return
-      const nextPrivacy: NextCueConfig['privacy'] = {
-        ...config.privacy,
-        permissions: {
-          ...config.privacy.permissions,
-          draft: checked,
-        },
-      }
-      await writePrivacyConfig(nextPrivacy)
     }
 
     const handleSaveDebounce = async () => {
@@ -450,6 +625,249 @@ export function createSettingsView(
       })
     }
 
+    // Section 3: Personalization handlers
+    const currentMemoryState = memoryTab === 'global' ? globalMemory : projectMemory
+    const currentScopeMaxRules = config
+      ? memoryTab === 'global'
+        ? config.local.maxGlobalRules
+        : config.local.maxProjectRules
+      : LIMITS.rulesPerScope
+
+    const applyMemorySnapshot = (scope: MemoryScopeTab, snap: {
+      policyRev: string
+      cards: MemoryCard[]
+      historySessionIds?: string[]
+      availableHistorySessions?: HistorySessionSummary[]
+    }) => {
+      store.syncPolicyRev(snap.policyRev)
+      if (scope === 'global') {
+        setGlobalMemory({
+          status: 'ready',
+          cards: snap.cards,
+          historySessionIds: [],
+          availableHistorySessions: [],
+        })
+      } else {
+        const allowlist = snap.historySessionIds ?? projectMemory.historySessionIds
+        const available = snap.availableHistorySessions ?? projectMemory.availableHistorySessions
+        setProjectMemory({
+          status: 'ready',
+          cards: snap.cards,
+          historySessionIds: allowlist,
+          availableHistorySessions: available,
+        })
+        setSelectedHistoryIds([...allowlist])
+      }
+    }
+
+    const runMemoryMutation = async (
+      scope: MemoryScopeTab | 'all',
+      execute: (policyRev: string) => ReturnType<NextCueClientApi['memory']>,
+      successText?: string,
+    ): Promise<boolean> => {
+      const currentSettings = store.getSnapshot().settings
+      if (!currentSettings || busy) return false
+      setBusy(true)
+      setBanner(null)
+      setMemoryError(null)
+      try {
+        const res = await execute(currentSettings.policyRev)
+        if (!res.ok) {
+          if (res.failure?.code === 'stale') {
+            await loadAll()
+            reportWriteFailure(true, 'stale')
+          } else {
+            reportWriteFailure(false, res.failure?.code)
+          }
+          return false
+        }
+        if (scope === 'all') {
+          store.syncPolicyRev(res.data.policyRev)
+          setGlobalMemory({
+            status: 'ready',
+            cards: [],
+            historySessionIds: [],
+            availableHistorySessions: [],
+          })
+          await refreshMemory()
+        } else {
+          applyMemorySnapshot(scope, res.data)
+        }
+        setBanner({ kind: 'info', text: successText ?? t('status.saved') })
+        return true
+      } finally {
+        setBusy(false)
+      }
+    }
+
+    const handleAddManualRule = async () => {
+      if (!config || config.privacy.mode === 'strict' || busy) return
+      if (memoryTab === 'project' && (!activeSessionId || projectMemory.status !== 'ready')) return
+      const validation = validateManualRuleInput(newRuleText, {
+        currentCount: currentMemoryState.cards.length,
+        maxRules: currentScopeMaxRules,
+        isEdit: false,
+      })
+      if (!validation.ok) {
+        setMemoryError(
+          t(`memory.err.${validation.error}`, { limit: currentScopeMaxRules }),
+        )
+        return
+      }
+      const ok = await runMemoryMutation(memoryTab, policyRev =>
+        memoryTab === 'project' && activeSessionId
+          ? api.memory({
+              op: 'save',
+              scope: 'project',
+              sessionId: activeSessionId,
+              policyRev,
+              rule: validation.rule,
+              enabled: true,
+            })
+          : api.memory({
+              op: 'save',
+              scope: 'global',
+              policyRev,
+              rule: validation.rule,
+              enabled: true,
+            }),
+      )
+      if (ok) {
+        setNewRuleText('')
+      }
+    }
+
+    const handleToggleCardEnabled = async (card: MemoryCard, enabled: boolean) => {
+      if (!config || config.privacy.mode === 'strict' || busy) return
+      if (card.scope === 'project' && !activeSessionId) return
+      await runMemoryMutation(card.scope, policyRev =>
+        card.scope === 'project' && activeSessionId
+          ? api.memory({
+              op: 'save',
+              scope: 'project',
+              sessionId: activeSessionId,
+              policyRev,
+              id: card.id,
+              rule: card.rule,
+              enabled,
+            })
+          : api.memory({
+              op: 'save',
+              scope: 'global',
+              policyRev,
+              id: card.id,
+              rule: card.rule,
+              enabled,
+            }),
+      )
+    }
+
+    const handleSaveEditedCard = async (card: MemoryCard) => {
+      if (!config || config.privacy.mode === 'strict' || busy) return
+      if (card.scope === 'project' && !activeSessionId) return
+      const validation = validateManualRuleInput(editingRuleText, {
+        currentCount: currentMemoryState.cards.length,
+        maxRules: currentScopeMaxRules,
+        isEdit: true,
+      })
+      if (!validation.ok) {
+        setMemoryError(
+          t(`memory.err.${validation.error}`, { limit: currentScopeMaxRules }),
+        )
+        return
+      }
+      const ok = await runMemoryMutation(card.scope, policyRev =>
+        card.scope === 'project' && activeSessionId
+          ? api.memory({
+              op: 'save',
+              scope: 'project',
+              sessionId: activeSessionId,
+              policyRev,
+              id: card.id,
+              rule: validation.rule,
+              enabled: card.enabled,
+            })
+          : api.memory({
+              op: 'save',
+              scope: 'global',
+              policyRev,
+              id: card.id,
+              rule: validation.rule,
+              enabled: card.enabled,
+            }),
+      )
+      if (ok) {
+        setEditingCardId(null)
+        setEditingRuleText('')
+      }
+    }
+
+    const handleDeleteCard = async (card: MemoryCard) => {
+      if (!config || busy) return
+      if (card.scope === 'project' && !activeSessionId) return
+      if (editingCardId === card.id) {
+        setEditingCardId(null)
+        setEditingRuleText('')
+      }
+      await runMemoryMutation(card.scope, policyRev =>
+        card.scope === 'project' && activeSessionId
+          ? api.memory({
+              op: 'delete',
+              scope: 'project',
+              sessionId: activeSessionId,
+              policyRev,
+              id: card.id,
+            })
+          : api.memory({
+              op: 'delete',
+              scope: 'global',
+              policyRev,
+              id: card.id,
+            }),
+      )
+    }
+
+    const handleSaveRuleLimits = async () => {
+      if (!config || busy) return
+      const maxGlobalRules = Number(limitsForm.maxGlobalRules.trim())
+      const maxProjectRules = Number(limitsForm.maxProjectRules.trim())
+      if (
+        !Number.isSafeInteger(maxGlobalRules) ||
+        maxGlobalRules <= 0 ||
+        !Number.isSafeInteger(maxProjectRules) ||
+        maxProjectRules <= 0
+      ) {
+        setBanner({ kind: 'error', text: t('memory.limits.invalid') })
+        return
+      }
+      await writeLocalConfig(
+        {
+          ...config.local,
+          maxGlobalRules,
+          maxProjectRules,
+        },
+        { refreshAfterMemory: true },
+      )
+    }
+
+    const handleClearCurrentScope = async () => {
+      if (!config || busy) return
+      if (memoryTab === 'project' && (!activeSessionId || projectMemory.status !== 'ready')) return
+      setConfirmClear(null)
+      await runMemoryMutation(memoryTab, policyRev =>
+        memoryTab === 'project' && activeSessionId
+          ? api.memory({ op: 'clear', scope: 'project', sessionId: activeSessionId, policyRev })
+          : api.memory({ op: 'clear', scope: 'global', policyRev }),
+      )
+    }
+
+    const handleClearAllMemory = async () => {
+      if (!config || busy) return
+      setConfirmClear(null)
+      await runMemoryMutation('all', policyRev => api.memory({ op: 'clear_all', policyRev }))
+    }
+
+    // Section 4: Shortcuts handlers
     const handleRecordShortcutKey = async (action: ShortcutAction, event: React.KeyboardEvent) => {
       event.preventDefault()
       event.stopPropagation()
@@ -519,6 +937,107 @@ export function createSettingsView(
       await writeLocalConfig({ ...config.local, shortcuts: nextShortcuts })
     }
 
+    // Section 5: Usage & Budget handlers
+    const handleSaveBudget = async () => {
+      if (!config || busy) return
+      const parsed = parseBudgetFormValues(budgetForm)
+      if (!parsed.ok) {
+        setBudgetError(t(`usage.budget.err.${parsed.error}`))
+        return
+      }
+      setBudgetError(null)
+      await writeLocalConfig(
+        {
+          ...config.local,
+          budget: parsed.budget,
+        },
+        { refreshAfterStats: true },
+      )
+    }
+
+    const handleDisableBudget = async () => {
+      if (!config || busy) return
+      setBudgetError(null)
+      await writeLocalConfig(
+        {
+          ...config.local,
+          budget: null,
+        },
+        { refreshAfterStats: true },
+      )
+    }
+
+    const handleClearDisplayStats = async () => {
+      if (busy) return
+      setConfirmClear(null)
+      setBusy(true)
+      setBanner(null)
+      try {
+        const res = await api.stats('clear')
+        if (!res.ok) {
+          reportWriteFailure(false, res.failure?.code)
+          return
+        }
+        setStatsState({ loading: false, data: res.data, error: false })
+        setBanner({ kind: 'info', text: t('usage.statsClear.done') })
+      } finally {
+        setBusy(false)
+      }
+    }
+
+    // Section 6: Privacy & Data handlers
+    const handleSelectPrivacyMode = async (mode: PrivacyMode) => {
+      if (!config || config.privacy.mode === mode || busy) return
+      const nextPrivacy = buildPrivacyForMode(config.privacy, mode)
+      await writePrivacyConfig(nextPrivacy, { refreshAfterMemory: true })
+    }
+
+    const handleTogglePermission = async (perm: PermissionKey, checked: boolean) => {
+      if (!config || busy) return
+      if (config.privacy.mode === 'strict' && perm !== 'sessionContext') return
+      const nextPrivacy: NextCueConfig['privacy'] =
+        config.privacy.mode === 'strict'
+          ? {
+              ...config.privacy,
+              permissions: {
+                ...config.privacy.permissions,
+                sessionContext: checked,
+              },
+            }
+          : {
+              ...config.privacy,
+              permissions: {
+                ...config.privacy.permissions,
+                [perm]: checked,
+              },
+            }
+      await writePrivacyConfig(nextPrivacy)
+    }
+
+    const handleToggleHistorySelection = (id: string, checked: boolean) => {
+      setSelectedHistoryIds(prev => {
+        if (checked) return prev.includes(id) ? prev : [...prev, id]
+        return prev.filter(item => item !== id)
+      })
+    }
+
+    const handleSaveHistoryAllowlist = async () => {
+      if (!config || config.privacy.mode === 'strict' || !activeSessionId || projectMemory.status !== 'ready' || busy) {
+        return
+      }
+      await runMemoryMutation(
+        'project',
+        policyRev =>
+          api.memory({
+            op: 'authorize_history',
+            policyRev,
+            sessionId: activeSessionId,
+            historySessionIds: selectedHistoryIds,
+          }),
+        t('privacy.history.saved'),
+      )
+    }
+
     const availableProviders = React.useMemo(
       () => uniqueProviders(modelsState.choices, activeTargetModel),
       [modelsState.choices, activeTargetModel],
@@ -538,6 +1057,17 @@ export function createSettingsView(
     const conflictKind = conflictSnap?.report.kind ?? 'none'
     const conflictEvidence = conflictSnap?.report.evidence ?? []
     const isStrictMode = config?.privacy.mode === 'strict'
+
+    const activePeriodStats = statsState.data ? statsState.data[statsPeriod] : null
+    const unknownText = t('usage.unknown')
+    const tokenTotals = activePeriodStats ? computeTokenTotals(activePeriodStats.usage) : null
+    const formattedCost = activePeriodStats ? formatCostValue(activePeriodStats.cost) : null
+    const acceptanceSummary = activePeriodStats
+      ? computeAcceptanceSummary(activePeriodStats.outcomes)
+      : null
+
+    const projectTabBlocked =
+      memoryTab === 'project' && (!activeSessionId || projectMemory.status !== 'ready')
 
     return (
       <div className="nextcue-settings" data-nextcue-settings="true">
@@ -603,12 +1133,6 @@ export function createSettingsView(
             </div>
           </section>
         )}
-
-        {/* Pinned Outbound Data Transparency Notice */}
-        <section className="nextcue-card nextcue-card-notice" data-nextcue-privacy-notice="true">
-          <h3 className="nextcue-card-title">{t('privacy.notice.title')}</h3>
-          <p className="nextcue-card-desc">{t('privacy.notice.body')}</p>
-        </section>
 
         {banner && (
           <div
@@ -735,33 +1259,24 @@ export function createSettingsView(
                 />
               </label>
 
-              <div className="nextcue-divider" />
-
-              <label className="nextcue-row">
-                <span className="nextcue-row-meta">
-                  <span className="nextcue-row-label">
-                    {t('switch.draftPermission.label')}
-                    {isStrictMode && (
-                      <span className="nextcue-badge nextcue-badge-warn">
-                        {t('switch.draftPermission.strictLocked')}
-                      </span>
-                    )}
-                  </span>
-                  <span className="nextcue-row-desc">{t('switch.draftPermission.desc')}</span>
-                </span>
-                <input
-                  type="checkbox"
-                  className="nextcue-switch"
-                  data-nextcue-toggle="privacyDraft"
-                  checked={config.privacy.permissions.draft}
-                  disabled={isStrictMode || busy}
-                  onChange={e => void handleToggleDraftPermission(e.target.checked)}
-                />
-              </label>
-
               {config.line.draftContinuation && !config.privacy.permissions.draft && (
                 <div className="nextcue-inline-note" data-nextcue-draft-hint="need-permission">
-                  {t('switch.draftPairHint.needPermission')}
+                  <span>
+                    {isStrictMode
+                      ? t('switch.draftPairHint.strictLocked')
+                      : t('switch.draftPairHint.needPermission')}
+                  </span>
+                  {!isStrictMode && (
+                    <button
+                      type="button"
+                      className="nextcue-btn nextcue-btn-sm"
+                      disabled={busy}
+                      data-nextcue-grant-draft-now="true"
+                      onClick={() => void handleTogglePermission('draft', true)}
+                    >
+                      {t('switch.draftPairHint.grantNow')}
+                    </button>
+                  )}
                 </div>
               )}
               {!config.line.draftContinuation && config.privacy.permissions.draft && (
@@ -840,7 +1355,6 @@ export function createSettingsView(
             <section className="nextcue-card" data-nextcue-section="models">
               <h3 className="nextcue-card-title">{t('section.model')}</h3>
 
-              {/* Route mode: follow_session vs fixed */}
               <div className="nextcue-row">
                 <div className="nextcue-row-meta">
                   <span className="nextcue-row-label">
@@ -905,7 +1419,6 @@ export function createSettingsView(
 
               <div className="nextcue-divider" />
 
-              {/* Active target model status */}
               <div className="nextcue-row">
                 <div className="nextcue-row-meta">
                   <span className="nextcue-row-label">
@@ -953,7 +1466,6 @@ export function createSettingsView(
 
               <div className="nextcue-divider" />
 
-              {/* 4 Performance Modes */}
               <div className="nextcue-row-meta">
                 <span className="nextcue-row-label">
                   {t('model.performance.label')}
@@ -979,7 +1491,56 @@ export function createSettingsView(
                 </div>
               </div>
 
-              {/* Collapsible Custom Performance Parameters */}
+              {/* Same-Provider Non-Reasoning Fallback Card when target is unconfirmed */}
+              {activeTargetModel && activeTargetModel.reasoningOff === 'unconfirmed' && (
+                <>
+                  <div className="nextcue-divider" />
+                  <div className="nextcue-row-meta" data-nextcue-fallback-panel="true">
+                    <span className="nextcue-row-label">{t('fallback.title')}</span>
+                    <span className="nextcue-row-desc">
+                      {t('fallback.desc', {
+                        provider: activeTargetModel.provider,
+                        model: activeTargetModel.model,
+                      })}
+                    </span>
+                    {currentMapping && (
+                      <span className="nextcue-badge nextcue-badge-ok">
+                        {t('fallback.currentMapped', { toModel: currentMapping.toModel })}
+                      </span>
+                    )}
+                    {fallbackCandidates.length > 0 ? (
+                      <div className="nextcue-row-wrap">
+                        <select
+                          aria-label={t('fallback.select.label')}
+                          className="nextcue-select"
+                          value={selectedFallback}
+                          disabled={busy}
+                          onChange={e => setSelectedFallback(e.target.value)}
+                        >
+                          {fallbackCandidates.map(choice => (
+                            <option key={choice.model} value={choice.model}>
+                              {choice.label ? `${choice.label} (${choice.model})` : choice.model}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="nextcue-btn nextcue-btn-primary"
+                          disabled={busy || !selectedFallback}
+                          onClick={() => void handleApproveFallback()}
+                        >
+                          {t('fallback.save')}
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="nextcue-row-desc">
+                        {t('fallback.noneAvailable', { provider: activeTargetModel.provider })}
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
+
               <details
                 className="nextcue-details"
                 open={customOpen}
@@ -1062,131 +1623,424 @@ export function createSettingsView(
                       {t('model.custom.save')}
                     </button>
                   </div>
-                </div>
-              </details>
 
-              <div className="nextcue-divider" />
-
-              {/* Authorized Providers */}
-              <div className="nextcue-row-meta">
-                <span className="nextcue-row-label">{t('model.providers.title')}</span>
-                {authorizedProviders.length === 0 ? (
-                  <span className="nextcue-row-desc">{t('model.providers.empty')}</span>
-                ) : (
-                  <div className="nextcue-pill-list">
-                    {authorizedProviders.map(provider => (
-                      <span key={provider} className="nextcue-pill">
-                        <span>{provider}</span>
-                        <button
-                          type="button"
-                          className="nextcue-btn"
-                          disabled={busy}
-                          onClick={() => void handleAuthorizeProvider(provider, false)}
-                        >
-                          {t('model.providers.revoke')}
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {unauthorizedProviders.length > 0 && (
-                <div className="nextcue-row-meta">
-                  <span className="nextcue-row-label">{t('model.providers.available')}</span>
-                  <div className="nextcue-pill-list">
-                    {unauthorizedProviders.map(provider => (
-                      <button
-                        key={provider}
-                        type="button"
-                        className="nextcue-btn"
-                        disabled={busy}
-                        data-nextcue-authorize-provider={provider}
-                        onClick={() => void handleAuthorizeProvider(provider, true)}
-                      >
-                        {t('model.providers.authorize', { provider })}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Same-Provider Non-Reasoning Fallback Mapping */}
-              {activeTargetModel && activeTargetModel.reasoningOff === 'unconfirmed' && (
-                <>
-                  <div className="nextcue-divider" />
-                  <div className="nextcue-row-meta" data-nextcue-fallback-panel="true">
-                    <span className="nextcue-row-label">{t('fallback.title')}</span>
-                    <span className="nextcue-row-desc">
-                      {t('fallback.desc', {
-                        provider: activeTargetModel.provider,
-                        model: activeTargetModel.model,
-                      })}
-                    </span>
-                    {currentMapping && (
-                      <span className="nextcue-badge nextcue-badge-ok">
-                        {t('fallback.currentMapped', { toModel: currentMapping.toModel })}
-                      </span>
-                    )}
-                    {fallbackCandidates.length > 0 ? (
-                      <div className="nextcue-row">
-                        <select
-                          aria-label={t('fallback.select.label')}
-                          className="nextcue-select"
-                          value={selectedFallback}
-                          disabled={busy}
-                          onChange={e => setSelectedFallback(e.target.value)}
-                        >
-                          {fallbackCandidates.map(choice => (
-                            <option key={choice.model} value={choice.model}>
-                              {choice.label ? `${choice.label} (${choice.model})` : choice.model}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          className="nextcue-btn nextcue-btn-primary"
-                          disabled={busy || !selectedFallback}
-                          onClick={() => void handleApproveFallback()}
-                        >
-                          {t('fallback.save')}
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="nextcue-row-desc">
-                        {t('fallback.noneAvailable', { provider: activeTargetModel.provider })}
-                      </span>
-                    )}
-                  </div>
-                </>
-              )}
-
-              {config.privacy.approvedFallbacks.length > 0 && (
-                <>
                   <div className="nextcue-divider" />
                   <div className="nextcue-row-meta">
                     <span className="nextcue-row-label">{t('fallback.activeList')}</span>
-                    <div className="nextcue-pill-list">
-                      {config.privacy.approvedFallbacks.map(item => (
-                        <span key={`${item.provider}:${item.fromModel}`} className="nextcue-pill">
-                          <span>{`${item.provider}: ${item.fromModel} → ${item.toModel}`}</span>
-                          <button
-                            type="button"
-                            className="nextcue-btn"
-                            disabled={busy}
-                            onClick={() => void handleRemoveFallback(item.provider, item.fromModel)}
-                          >
-                            {t('fallback.remove')}
-                          </button>
-                        </span>
-                      ))}
-                    </div>
+                    {config.privacy.approvedFallbacks.length === 0 ? (
+                      <span className="nextcue-row-desc">{t('fallback.activeList.empty')}</span>
+                    ) : (
+                      <div className="nextcue-pill-list">
+                        {config.privacy.approvedFallbacks.map(item => (
+                          <span key={`${item.provider}:${item.fromModel}`} className="nextcue-pill">
+                            <span>{`${item.provider}: ${item.fromModel} → ${item.toModel}`}</span>
+                            <button
+                              type="button"
+                              className="nextcue-btn nextcue-btn-sm"
+                              disabled={busy}
+                              onClick={() => void handleRemoveFallback(item.provider, item.fromModel)}
+                            >
+                              {t('fallback.remove')}
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                </>
-              )}
+                </div>
+              </details>
             </section>
 
-            {/* Section 3: Shortcuts */}
+            {/* Section 3: Personalization */}
+            <section className="nextcue-card" data-nextcue-section="personalization">
+              <div className="nextcue-row">
+                <div className="nextcue-row-meta">
+                  <h3 className="nextcue-card-title">{t('section.personalization')}</h3>
+                  <p className="nextcue-card-desc">{t('memory.desc')}</p>
+                </div>
+                <div className="nextcue-segmented" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={memoryTab === 'global'}
+                    className={`nextcue-btn ${memoryTab === 'global' ? 'nextcue-btn-active' : ''}`}
+                    data-nextcue-memory-tab="global"
+                    onClick={() => {
+                      setMemoryTab('global')
+                      setMemoryError(null)
+                      setEditingCardId(null)
+                      setConfirmClear(null)
+                    }}
+                  >
+                    {t('memory.tab.global')}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={memoryTab === 'project'}
+                    className={`nextcue-btn ${memoryTab === 'project' ? 'nextcue-btn-active' : ''}`}
+                    data-nextcue-memory-tab="project"
+                    onClick={() => {
+                      setMemoryTab('project')
+                      setMemoryError(null)
+                      setEditingCardId(null)
+                      setConfirmClear(null)
+                    }}
+                  >
+                    {t('memory.tab.project')}
+                  </button>
+                </div>
+              </div>
+
+              <label className="nextcue-row">
+                <span className="nextcue-row-meta">
+                  <span className="nextcue-row-label">{t('memory.learningPaused.label')}</span>
+                  <span className="nextcue-row-desc">{t('memory.learningPaused.desc')}</span>
+                </span>
+                <input
+                  type="checkbox"
+                  className="nextcue-switch"
+                  data-nextcue-toggle="learningPaused"
+                  checked={config.local.learningPaused}
+                  disabled={busy}
+                  onChange={e =>
+                    void writeLocalConfig({
+                      ...config.local,
+                      learningPaused: e.target.checked,
+                    })
+                  }
+                />
+              </label>
+
+              <div className="nextcue-divider" />
+
+              {isStrictMode && (
+                <div className="nextcue-inline-note" data-nextcue-memory-strict="true">
+                  {t('memory.strictLocked')}
+                </div>
+              )}
+
+              {projectTabBlocked ? (
+                <div className="nextcue-inline-info" data-nextcue-memory-project-empty="true">
+                  {!activeSessionId
+                    ? t('memory.projectEmpty.noSession')
+                    : t('memory.projectEmpty.unavailable')}
+                </div>
+              ) : (
+                <>
+                  {!isStrictMode &&
+                    memoryTab === 'global' &&
+                    !config.privacy.permissions.globalPreferences && (
+                      <div className="nextcue-inline-info">{t('memory.permOff.global')}</div>
+                    )}
+                  {!isStrictMode &&
+                    memoryTab === 'project' &&
+                    !config.privacy.permissions.projectPreferences && (
+                      <div className="nextcue-inline-info">{t('memory.permOff.project')}</div>
+                    )}
+
+                  <div className="nextcue-row">
+                    <span className="nextcue-row-desc">
+                      {t('memory.count', {
+                        count: currentMemoryState.cards.length,
+                        limit: currentScopeMaxRules,
+                      })}
+                    </span>
+                  </div>
+
+                  {!isStrictMode && (
+                    <div className="nextcue-row-wrap">
+                      <input
+                        type="text"
+                        className="nextcue-input nextcue-input-grow"
+                        data-nextcue-memory-input="new"
+                        placeholder={t('memory.add.placeholder')}
+                        value={newRuleText}
+                        disabled={busy}
+                        onChange={e => {
+                          setNewRuleText(e.target.value)
+                          if (memoryError) setMemoryError(null)
+                        }}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            void handleAddManualRule()
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="nextcue-btn nextcue-btn-primary"
+                        data-nextcue-memory-add="true"
+                        disabled={busy}
+                        onClick={() => void handleAddManualRule()}
+                      >
+                        {t('memory.add.button')}
+                      </button>
+                    </div>
+                  )}
+
+                  {memoryError && (
+                    <div
+                      role="alert"
+                      className="nextcue-feedback nextcue-feedback-error"
+                      data-nextcue-memory-error="true"
+                    >
+                      {memoryError}
+                    </div>
+                  )}
+
+                  {currentMemoryState.status === 'loading' ? (
+                    <span className="nextcue-row-desc">{t('memory.loading')}</span>
+                  ) : currentMemoryState.cards.length === 0 ? (
+                    !isStrictMode && (
+                      <div className="nextcue-inline-info" data-nextcue-memory-empty="true">
+                        {t('memory.empty')}
+                      </div>
+                    )
+                  ) : (
+                    <div className="nextcue-memory-list" data-nextcue-memory-list="true">
+                      {currentMemoryState.cards.map(card => {
+                        const isEditing = editingCardId === card.id
+                        return (
+                          <div
+                            key={card.id}
+                            className="nextcue-memory-item"
+                            data-nextcue-memory-card={card.id}
+                          >
+                            <div className="nextcue-row">
+                              <div className="nextcue-pill-list">
+                                <span className="nextcue-badge">
+                                  {t(`memory.source.${card.source}`)}
+                                </span>
+                                <span
+                                  className="nextcue-badge nextcue-badge-ok"
+                                  data-nextcue-non-authorizing="true"
+                                >
+                                  {t('memory.nonAuthorizing')}
+                                </span>
+                              </div>
+                              <div className="nextcue-row-wrap">
+                                <input
+                                  type="checkbox"
+                                  className="nextcue-switch"
+                                  aria-label={card.rule}
+                                  data-nextcue-memory-card-toggle={card.id}
+                                  checked={card.enabled}
+                                  disabled={busy || isStrictMode}
+                                  onChange={e => void handleToggleCardEnabled(card, e.target.checked)}
+                                />
+                                {!isEditing && (
+                                  <button
+                                    type="button"
+                                    className="nextcue-btn nextcue-btn-sm"
+                                    data-nextcue-memory-card-edit={card.id}
+                                    disabled={busy || isStrictMode}
+                                    onClick={() => {
+                                      setEditingCardId(card.id)
+                                      setEditingRuleText(card.rule)
+                                      setMemoryError(null)
+                                    }}
+                                  >
+                                    {t('memory.card.edit')}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="nextcue-btn nextcue-btn-sm nextcue-btn-danger"
+                                  data-nextcue-memory-card-delete={card.id}
+                                  disabled={busy || isStrictMode}
+                                  onClick={() => void handleDeleteCard(card)}
+                                >
+                                  {t('memory.card.delete')}
+                                </button>
+                              </div>
+                            </div>
+
+                            {isEditing ? (
+                              <div className="nextcue-row-wrap">
+                                <input
+                                  type="text"
+                                  className="nextcue-input nextcue-input-grow"
+                                  data-nextcue-memory-edit-input={card.id}
+                                  value={editingRuleText}
+                                  disabled={busy}
+                                  onChange={e => setEditingRuleText(e.target.value)}
+                                />
+                                <button
+                                  type="button"
+                                  className="nextcue-btn nextcue-btn-sm nextcue-btn-primary"
+                                  data-nextcue-memory-edit-save={card.id}
+                                  disabled={busy}
+                                  onClick={() => void handleSaveEditedCard(card)}
+                                >
+                                  {t('memory.card.save')}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="nextcue-btn nextcue-btn-sm"
+                                  onClick={() => {
+                                    setEditingCardId(null)
+                                    setEditingRuleText('')
+                                    setMemoryError(null)
+                                  }}
+                                >
+                                  {t('memory.card.cancel')}
+                                </button>
+                              </div>
+                            ) : (
+                              <p
+                                className={`nextcue-memory-rule ${
+                                  card.enabled ? '' : 'nextcue-memory-rule-disabled'
+                                }`}
+                              >
+                                {card.rule}
+                              </p>
+                            )}
+
+                            {(card.source === 'history' || card.source === 'feedback') && (
+                              <details
+                                className="nextcue-details nextcue-details-compact"
+                                data-nextcue-card-evidence={card.id}
+                              >
+                                <summary className="nextcue-details-summary">
+                                  {t('memory.card.evidenceSummary')}
+                                </summary>
+                                <div className="nextcue-details-body">
+                                  <span className="nextcue-row-desc">
+                                    {`${t('memory.card.rationale')}: ${card.rationale}`}
+                                  </span>
+                                  <span className="nextcue-row-desc">
+                                    {`${t('memory.card.evidenceCount')}: ${card.evidence_count} · ${t(
+                                      'memory.card.confidence',
+                                    )}: ${Math.round(card.confidence * 100)}%`}
+                                  </span>
+                                </div>
+                              </details>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+
+              <details className="nextcue-details" data-nextcue-personalization-advanced="true">
+                <summary className="nextcue-details-summary">{t('memory.advanced.summary')}</summary>
+                <div className="nextcue-details-body">
+                  <div className="nextcue-grid-2">
+                    <label className="nextcue-field">
+                      <span className="nextcue-field-label">{t('memory.limits.global')}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        className="nextcue-input"
+                        data-nextcue-input="maxGlobalRules"
+                        value={limitsForm.maxGlobalRules}
+                        disabled={busy}
+                        onChange={e =>
+                          setLimitsForm(prev => ({ ...prev, maxGlobalRules: e.target.value }))
+                        }
+                      />
+                    </label>
+                    <label className="nextcue-field">
+                      <span className="nextcue-field-label">{t('memory.limits.project')}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        className="nextcue-input"
+                        data-nextcue-input="maxProjectRules"
+                        value={limitsForm.maxProjectRules}
+                        disabled={busy}
+                        onChange={e =>
+                          setLimitsForm(prev => ({ ...prev, maxProjectRules: e.target.value }))
+                        }
+                      />
+                    </label>
+                  </div>
+                  <div className="nextcue-row-wrap">
+                    <button
+                      type="button"
+                      className="nextcue-btn"
+                      data-nextcue-save="ruleLimits"
+                      disabled={busy}
+                      onClick={() => void handleSaveRuleLimits()}
+                    >
+                      {t('memory.limits.save')}
+                    </button>
+                    <button
+                      type="button"
+                      className="nextcue-btn nextcue-btn-danger"
+                      data-nextcue-memory-clear-scope="true"
+                      disabled={busy || projectTabBlocked}
+                      onClick={() => setConfirmClear('scope')}
+                    >
+                      {t('memory.clear.scope')}
+                    </button>
+                    <button
+                      type="button"
+                      className="nextcue-btn nextcue-btn-danger"
+                      data-nextcue-memory-clear-all="true"
+                      disabled={busy}
+                      onClick={() => setConfirmClear('all')}
+                    >
+                      {t('memory.clear.all')}
+                    </button>
+                  </div>
+
+                  {confirmClear === 'scope' && (
+                    <div className="nextcue-confirm-box" role="alert">
+                      <span>{t('memory.clear.scopeConfirm')}</span>
+                      <div className="nextcue-row-wrap">
+                        <button
+                          type="button"
+                          className="nextcue-btn nextcue-btn-sm nextcue-btn-danger"
+                          data-nextcue-confirm-clear="scope"
+                          disabled={busy}
+                          onClick={() => void handleClearCurrentScope()}
+                        >
+                          {t('memory.clear.confirmBtn')}
+                        </button>
+                        <button
+                          type="button"
+                          className="nextcue-btn nextcue-btn-sm"
+                          onClick={() => setConfirmClear(null)}
+                        >
+                          {t('memory.clear.cancelBtn')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {confirmClear === 'all' && (
+                    <div className="nextcue-confirm-box" role="alert">
+                      <span>{t('memory.clear.allConfirm')}</span>
+                      <div className="nextcue-row-wrap">
+                        <button
+                          type="button"
+                          className="nextcue-btn nextcue-btn-sm nextcue-btn-danger"
+                          data-nextcue-confirm-clear="all"
+                          disabled={busy}
+                          onClick={() => void handleClearAllMemory()}
+                        >
+                          {t('memory.clear.confirmBtn')}
+                        </button>
+                        <button
+                          type="button"
+                          className="nextcue-btn nextcue-btn-sm"
+                          onClick={() => setConfirmClear(null)}
+                        >
+                          {t('memory.clear.cancelBtn')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </details>
+            </section>
+
+            {/* Section 4: Shortcuts */}
             <section className="nextcue-card" data-nextcue-section="shortcuts">
               <div className="nextcue-row">
                 <div className="nextcue-row-meta">
@@ -1340,6 +2194,681 @@ export function createSettingsView(
                 <summary className="nextcue-details-summary">{t('shortcuts.advanced.summary')}</summary>
                 <div className="nextcue-details-body">
                   <p className="nextcue-card-desc">{t('shortcuts.advanced.body')}</p>
+                </div>
+              </details>
+            </section>
+
+            {/* Section 5: Usage & Budget */}
+            <section className="nextcue-card" data-nextcue-section="usage">
+              <div className="nextcue-row">
+                <div className="nextcue-row-meta">
+                  <h3 className="nextcue-card-title">{t('section.usage')}</h3>
+                  <p className="nextcue-card-desc">{t('usage.desc')}</p>
+                </div>
+                <div className="nextcue-segmented" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={statsPeriod === 'day'}
+                    className={`nextcue-btn ${statsPeriod === 'day' ? 'nextcue-btn-active' : ''}`}
+                    data-nextcue-stats-period="day"
+                    onClick={() => setStatsPeriod('day')}
+                  >
+                    {t('usage.period.day')}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={statsPeriod === 'month'}
+                    className={`nextcue-btn ${statsPeriod === 'month' ? 'nextcue-btn-active' : ''}`}
+                    data-nextcue-stats-period="month"
+                    onClick={() => setStatsPeriod('month')}
+                  >
+                    {t('usage.period.month')}
+                  </button>
+                </div>
+              </div>
+
+              {statsState.loading && !activePeriodStats && (
+                <span className="nextcue-row-desc">{t('usage.loading')}</span>
+              )}
+              {!statsState.loading && !activePeriodStats && (
+                <div className="nextcue-inline-info">{t('usage.unavailable')}</div>
+              )}
+
+              {activePeriodStats && tokenTotals && formattedCost && acceptanceSummary && (
+                <>
+                  <div className="nextcue-row">
+                    <span className="nextcue-row-desc" data-nextcue-stats-period-id={activePeriodStats.period}>
+                      {t('usage.periodLabel', { period: activePeriodStats.period })}
+                    </span>
+                    <div className="nextcue-row-wrap">
+                      <span className="nextcue-row-desc">{t('usage.budget.statusLabel')}</span>
+                      <span
+                        className={budgetBadgeClass(activePeriodStats.budget)}
+                        data-nextcue-budget-status={activePeriodStats.budget}
+                      >
+                        {t(`usage.budget.status.${activePeriodStats.budget}`)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {activePeriodStats.budget === 'unknown' && (
+                    <div className="nextcue-inline-note" data-nextcue-budget-note="unknown">
+                      {t('usage.budget.note.unknown')}
+                    </div>
+                  )}
+                  {activePeriodStats.budget === 'paused' && (
+                    <div className="nextcue-inline-note" data-nextcue-budget-note="paused">
+                      {t('usage.budget.note.paused')}
+                    </div>
+                  )}
+
+                  <div className="nextcue-stat-grid">
+                    <div className="nextcue-stat-box">
+                      <span className="nextcue-stat-label">{t('usage.metric.requests')}</span>
+                      <span className="nextcue-stat-value" data-nextcue-stat="requests">
+                        {activePeriodStats.requests.toLocaleString('en-US')}
+                      </span>
+                    </div>
+                    <div className="nextcue-stat-box">
+                      <span className="nextcue-stat-label">{t('usage.metric.cost')}</span>
+                      <span className="nextcue-stat-value" data-nextcue-stat="cost">
+                        {formattedCost.kind === 'unknown'
+                          ? unknownText
+                          : t('usage.metric.costEstimated', {
+                              currency: formattedCost.currency,
+                              amount: formattedCost.amountText,
+                            })}
+                      </span>
+                    </div>
+                    <div className="nextcue-stat-box">
+                      <span className="nextcue-stat-label">{t('usage.metric.acceptanceRate')}</span>
+                      <span className="nextcue-stat-value" data-nextcue-stat="acceptanceRate">
+                        {acceptanceSummary.rateText ?? unknownText}
+                      </span>
+                      {acceptanceSummary.decided > 0 && (
+                        <span className="nextcue-stat-sub">
+                          {t('usage.metric.acceptanceDetail', {
+                            accepted: acceptanceSummary.accepted,
+                            decided: acceptanceSummary.decided,
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    <div className="nextcue-stat-box">
+                      <span className="nextcue-stat-label">{t('usage.metric.pending')}</span>
+                      <span className="nextcue-stat-value" data-nextcue-stat="pending">
+                        {activePeriodStats.pending.toLocaleString('en-US')}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="nextcue-row-meta">
+                    <span className="nextcue-row-label">{t('usage.tokens.title')}</span>
+                    <div className="nextcue-grid-3">
+                      <div className="nextcue-stat-box">
+                        <span className="nextcue-stat-label">{t('usage.tokens.input')}</span>
+                        <span className="nextcue-stat-value" data-nextcue-token="inputTokens">
+                          {formatTokenReading(activePeriodStats.usage.inputTokens, unknownText)}
+                        </span>
+                      </div>
+                      <div className="nextcue-stat-box">
+                        <span className="nextcue-stat-label">{t('usage.tokens.cacheRead')}</span>
+                        <span className="nextcue-stat-value" data-nextcue-token="cacheReadTokens">
+                          {formatTokenReading(activePeriodStats.usage.cacheReadTokens, unknownText)}
+                        </span>
+                      </div>
+                      <div className="nextcue-stat-box">
+                        <span className="nextcue-stat-label">{t('usage.tokens.cacheWrite')}</span>
+                        <span className="nextcue-stat-value" data-nextcue-token="cacheWriteTokens">
+                          {formatTokenReading(activePeriodStats.usage.cacheWriteTokens, unknownText)}
+                        </span>
+                      </div>
+                      <div className="nextcue-stat-box">
+                        <span className="nextcue-stat-label">{t('usage.tokens.output')}</span>
+                        <span className="nextcue-stat-value" data-nextcue-token="outputTokens">
+                          {formatTokenReading(activePeriodStats.usage.outputTokens, unknownText)}
+                        </span>
+                      </div>
+                      <div className="nextcue-stat-box">
+                        <span className="nextcue-stat-label">{t('usage.tokens.totalInput')}</span>
+                        <span className="nextcue-stat-value" data-nextcue-token="totalInput">
+                          {formatTokenReading(tokenTotals.totalInput, unknownText)}
+                        </span>
+                      </div>
+                      <div className="nextcue-stat-box">
+                        <span className="nextcue-stat-label">{t('usage.tokens.total')}</span>
+                        <span className="nextcue-stat-value" data-nextcue-token="totalTokens">
+                          {formatTokenReading(tokenTotals.totalTokens, unknownText)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="nextcue-row-meta">
+                    <span className="nextcue-row-label">{t('usage.outcomes.title')}</span>
+                    <div className="nextcue-stat-grid">
+                      {OUTCOMES.map(outcome => (
+                        <div key={outcome} className="nextcue-stat-box">
+                          <span className="nextcue-stat-label">{t(`usage.outcome.${outcome}`)}</span>
+                          <span className="nextcue-stat-value" data-nextcue-outcome={outcome}>
+                            {activePeriodStats.outcomes[outcome].toLocaleString('en-US')}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <details className="nextcue-details" data-nextcue-usage-advanced="true">
+                <summary className="nextcue-details-summary">{t('usage.advanced.summary')}</summary>
+                <div className="nextcue-details-body">
+                  <div className="nextcue-grid-2">
+                    <label className="nextcue-field">
+                      <span className="nextcue-field-label">{t('usage.budget.currency')}</span>
+                      <input
+                        type="text"
+                        maxLength={3}
+                        placeholder="USD"
+                        className="nextcue-input"
+                        data-nextcue-budget-input="currency"
+                        value={budgetForm.currency}
+                        disabled={busy}
+                        onChange={e =>
+                          setBudgetForm(prev => ({ ...prev, currency: e.target.value.toUpperCase() }))
+                        }
+                      />
+                    </label>
+                    <label className="nextcue-field">
+                      <span className="nextcue-field-label">{t('usage.budget.alertFraction')}</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="0.8"
+                        className="nextcue-input"
+                        data-nextcue-budget-input="alertFraction"
+                        value={budgetForm.alertFraction}
+                        disabled={busy}
+                        onChange={e =>
+                          setBudgetForm(prev => ({ ...prev, alertFraction: e.target.value }))
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  <div className="nextcue-row-meta">
+                    <span className="nextcue-row-label">{t('usage.budget.dayTitle')}</span>
+                    <div className="nextcue-grid-3">
+                      <label className="nextcue-field">
+                        <span className="nextcue-field-label">{t('usage.budget.requests')}</span>
+                        <input
+                          type="number"
+                          min={1}
+                          step={1}
+                          placeholder="null"
+                          className="nextcue-input"
+                          data-nextcue-budget-input="dayRequests"
+                          value={budgetForm.dayRequests}
+                          disabled={busy}
+                          onChange={e =>
+                            setBudgetForm(prev => ({ ...prev, dayRequests: e.target.value }))
+                          }
+                        />
+                      </label>
+                      <label className="nextcue-field">
+                        <span className="nextcue-field-label">{t('usage.budget.tokens')}</span>
+                        <input
+                          type="number"
+                          min={1}
+                          step={1000}
+                          placeholder="null"
+                          className="nextcue-input"
+                          data-nextcue-budget-input="dayTokens"
+                          value={budgetForm.dayTokens}
+                          disabled={busy}
+                          onChange={e =>
+                            setBudgetForm(prev => ({ ...prev, dayTokens: e.target.value }))
+                          }
+                        />
+                      </label>
+                      <label className="nextcue-field">
+                        <span className="nextcue-field-label">{t('usage.budget.amount')}</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="null"
+                          className="nextcue-input"
+                          data-nextcue-budget-input="dayAmount"
+                          value={budgetForm.dayAmount}
+                          disabled={busy}
+                          onChange={e =>
+                            setBudgetForm(prev => ({ ...prev, dayAmount: e.target.value }))
+                          }
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="nextcue-row-meta">
+                    <span className="nextcue-row-label">{t('usage.budget.monthTitle')}</span>
+                    <div className="nextcue-grid-3">
+                      <label className="nextcue-field">
+                        <span className="nextcue-field-label">{t('usage.budget.requests')}</span>
+                        <input
+                          type="number"
+                          min={1}
+                          step={1}
+                          placeholder="null"
+                          className="nextcue-input"
+                          data-nextcue-budget-input="monthRequests"
+                          value={budgetForm.monthRequests}
+                          disabled={busy}
+                          onChange={e =>
+                            setBudgetForm(prev => ({ ...prev, monthRequests: e.target.value }))
+                          }
+                        />
+                      </label>
+                      <label className="nextcue-field">
+                        <span className="nextcue-field-label">{t('usage.budget.tokens')}</span>
+                        <input
+                          type="number"
+                          min={1}
+                          step={1000}
+                          placeholder="null"
+                          className="nextcue-input"
+                          data-nextcue-budget-input="monthTokens"
+                          value={budgetForm.monthTokens}
+                          disabled={busy}
+                          onChange={e =>
+                            setBudgetForm(prev => ({ ...prev, monthTokens: e.target.value }))
+                          }
+                        />
+                      </label>
+                      <label className="nextcue-field">
+                        <span className="nextcue-field-label">{t('usage.budget.amount')}</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="null"
+                          className="nextcue-input"
+                          data-nextcue-budget-input="monthAmount"
+                          value={budgetForm.monthAmount}
+                          disabled={busy}
+                          onChange={e =>
+                            setBudgetForm(prev => ({ ...prev, monthAmount: e.target.value }))
+                          }
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {budgetError && (
+                    <div
+                      role="alert"
+                      className="nextcue-feedback nextcue-feedback-error"
+                      data-nextcue-budget-error="true"
+                    >
+                      {budgetError}
+                    </div>
+                  )}
+
+                  <div className="nextcue-row-wrap">
+                    <button
+                      type="button"
+                      className="nextcue-btn nextcue-btn-primary"
+                      data-nextcue-budget-save="true"
+                      disabled={busy}
+                      onClick={() => void handleSaveBudget()}
+                    >
+                      {t('usage.budget.save')}
+                    </button>
+                    <button
+                      type="button"
+                      className="nextcue-btn"
+                      data-nextcue-budget-disable="true"
+                      disabled={busy || config.local.budget === null}
+                      onClick={() => void handleDisableBudget()}
+                    >
+                      {t('usage.budget.disable')}
+                    </button>
+                  </div>
+
+                  <p className="nextcue-card-desc">{t('usage.budget.boundary')}</p>
+
+                  <div className="nextcue-divider" />
+
+                  <div className="nextcue-row">
+                    <div className="nextcue-row-meta">
+                      <span className="nextcue-row-label">{t('usage.statsClear.button')}</span>
+                      <span className="nextcue-row-desc">{t('usage.statsClear.note')}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="nextcue-btn nextcue-btn-danger"
+                      data-nextcue-stats-clear="true"
+                      disabled={busy}
+                      onClick={() => setConfirmClear('stats')}
+                    >
+                      {t('usage.statsClear.button')}
+                    </button>
+                  </div>
+
+                  {confirmClear === 'stats' && (
+                    <div className="nextcue-confirm-box" role="alert">
+                      <span>{t('usage.statsClear.confirm')}</span>
+                      <div className="nextcue-row-wrap">
+                        <button
+                          type="button"
+                          className="nextcue-btn nextcue-btn-sm nextcue-btn-danger"
+                          data-nextcue-confirm-clear="stats"
+                          disabled={busy}
+                          onClick={() => void handleClearDisplayStats()}
+                        >
+                          {t('memory.clear.confirmBtn')}
+                        </button>
+                        <button
+                          type="button"
+                          className="nextcue-btn nextcue-btn-sm"
+                          onClick={() => setConfirmClear(null)}
+                        >
+                          {t('memory.clear.cancelBtn')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </details>
+            </section>
+
+            {/* Section 6: Privacy & Data */}
+            <section className="nextcue-card" data-nextcue-section="privacy">
+              <h3 className="nextcue-card-title">{t('section.privacy')}</h3>
+
+              {/* Pinned Outbound Data Transparency Notice */}
+              <div className="nextcue-card nextcue-card-notice" data-nextcue-privacy-notice="true">
+                <h4 className="nextcue-card-title">{t('privacy.notice.title')}</h4>
+                <p className="nextcue-card-desc">{t('privacy.notice.body')}</p>
+              </div>
+
+              {/* Three Privacy Modes (never auto-expands permissions) */}
+              <div className="nextcue-row-meta">
+                <span className="nextcue-row-label">{t('privacy.mode.label')}</span>
+                <span className="nextcue-row-desc">{t('privacy.mode.desc')}</span>
+                <div className="nextcue-perf-grid">
+                  {PRIVACY_MODES.map(mode => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={`nextcue-perf-card ${
+                        config.privacy.mode === mode ? 'nextcue-perf-card-active' : ''
+                      }`}
+                      data-nextcue-privacy-mode={mode}
+                      disabled={busy}
+                      onClick={() => void handleSelectPrivacyMode(mode)}
+                    >
+                      <span className="nextcue-perf-title">{t(`privacy.mode.${mode}`)}</span>
+                      <span className="nextcue-perf-hint">{t(`privacy.mode.${mode}.hint`)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="nextcue-divider" />
+
+              {/* Granular 8-Permission Matrix */}
+              <div className="nextcue-row-meta">
+                <span className="nextcue-row-label">{t('privacy.perms.title')}</span>
+              </div>
+
+              {PERMISSION_KEYS.map((perm, idx) => {
+                const locked = isStrictMode && perm !== 'sessionContext'
+                return (
+                  <React.Fragment key={perm}>
+                    {idx > 0 && <div className="nextcue-divider" />}
+                    <label className="nextcue-row">
+                      <span className="nextcue-row-meta">
+                        <span className="nextcue-row-label">
+                          {t(`privacy.perm.${perm}.label`)}
+                          {locked && (
+                            <span className="nextcue-badge nextcue-badge-warn">
+                              {t('privacy.perm.strictLocked')}
+                            </span>
+                          )}
+                        </span>
+                        <span className="nextcue-row-desc">{t(`privacy.perm.${perm}.desc`)}</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        className="nextcue-switch"
+                        data-nextcue-perm={perm}
+                        checked={config.privacy.permissions[perm]}
+                        disabled={locked || busy}
+                        onChange={e => void handleTogglePermission(perm, e.target.checked)}
+                      />
+                    </label>
+                  </React.Fragment>
+                )
+              })}
+
+              <div className="nextcue-divider" />
+
+              {/* Authorized Providers */}
+              <div className="nextcue-row-meta">
+                <span className="nextcue-row-label">{t('model.providers.title')}</span>
+                {authorizedProviders.length === 0 ? (
+                  <span className="nextcue-row-desc">{t('model.providers.empty')}</span>
+                ) : (
+                  <div className="nextcue-pill-list">
+                    {authorizedProviders.map(provider => (
+                      <span key={provider} className="nextcue-pill">
+                        <span>{provider}</span>
+                        <button
+                          type="button"
+                          className="nextcue-btn nextcue-btn-sm"
+                          data-nextcue-revoke-provider={provider}
+                          disabled={busy}
+                          onClick={() => void handleAuthorizeProvider(provider, false)}
+                        >
+                          {t('model.providers.revoke')}
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {unauthorizedProviders.length > 0 && (
+                <div className="nextcue-row-meta">
+                  <span className="nextcue-row-label">{t('model.providers.available')}</span>
+                  <div className="nextcue-pill-list">
+                    {unauthorizedProviders.map(provider => (
+                      <button
+                        key={provider}
+                        type="button"
+                        className="nextcue-btn"
+                        disabled={busy}
+                        data-nextcue-authorize-provider={provider}
+                        onClick={() => void handleAuthorizeProvider(provider, true)}
+                      >
+                        {t('model.providers.authorize', { provider })}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {config.privacy.approvedFallbacks.length > 0 && (
+                <>
+                  <div className="nextcue-divider" />
+                  <div className="nextcue-row-meta">
+                    <span className="nextcue-row-label">{t('fallback.activeList')}</span>
+                    <div className="nextcue-pill-list">
+                      {config.privacy.approvedFallbacks.map(item => (
+                        <span key={`${item.provider}:${item.fromModel}`} className="nextcue-pill">
+                          <span>{`${item.provider}: ${item.fromModel} → ${item.toModel}`}</span>
+                          <button
+                            type="button"
+                            className="nextcue-btn nextcue-btn-sm"
+                            disabled={busy}
+                            onClick={() => void handleRemoveFallback(item.provider, item.fromModel)}
+                          >
+                            {t('fallback.remove')}
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* Collapsible Advanced: Same-Workspace History Allowlist + Storage Overview */}
+              <details className="nextcue-details" data-nextcue-privacy-advanced="true">
+                <summary className="nextcue-details-summary">{t('privacy.advanced.summary')}</summary>
+                <div className="nextcue-details-body">
+                  <div className="nextcue-row-meta" data-nextcue-history-allowlist="true">
+                    <span className="nextcue-row-label">{t('privacy.history.title')}</span>
+                    <span className="nextcue-row-desc">{t('privacy.history.desc')}</span>
+
+                    {!activeSessionId ? (
+                      <div className="nextcue-inline-info" data-nextcue-history-empty="no-session">
+                        {t('privacy.history.emptyNoSession')}
+                      </div>
+                    ) : projectMemory.status !== 'ready' ? (
+                      <div className="nextcue-inline-info" data-nextcue-history-empty="unavailable">
+                        {t('privacy.history.emptyUnavailable')}
+                      </div>
+                    ) : isStrictMode ? (
+                      <div className="nextcue-inline-note" data-nextcue-history-strict="true">
+                        {t('privacy.history.strictLocked')}
+                      </div>
+                    ) : projectMemory.availableHistorySessions.length === 0 ? (
+                      <div className="nextcue-inline-info" data-nextcue-history-empty="none">
+                        {t('privacy.history.noneInWorkspace')}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="nextcue-history-list">
+                          {projectMemory.availableHistorySessions.map(item => {
+                            const checked = selectedHistoryIds.includes(item.id)
+                            return (
+                              <label
+                                key={item.id}
+                                className="nextcue-history-row"
+                                data-nextcue-history-item={item.id}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="nextcue-switch"
+                                  checked={checked}
+                                  disabled={busy}
+                                  onChange={e =>
+                                    handleToggleHistorySelection(item.id, e.target.checked)
+                                  }
+                                />
+                                <span className="nextcue-row-meta">
+                                  <span className="nextcue-row-label">
+                                    {item.title ? item.title : <span className="nextcue-mono">{item.id}</span>}
+                                  </span>
+                                  {(item.title || item.updatedAt) && (
+                                    <span className="nextcue-row-desc">
+                                      {[item.title ? item.id : null, item.updatedAt ?? null]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </span>
+                                  )}
+                                </span>
+                              </label>
+                            )
+                          })}
+                        </div>
+                        <div>
+                          <button
+                            type="button"
+                            className="nextcue-btn nextcue-btn-primary"
+                            data-nextcue-history-save="true"
+                            disabled={busy}
+                            onClick={() => void handleSaveHistoryAllowlist()}
+                          >
+                            {t('privacy.history.save')}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="nextcue-divider" />
+
+                  <div className="nextcue-row-meta">
+                    <span className="nextcue-row-label">{t('privacy.storage.title')}</span>
+                    <span className="nextcue-row-desc">{t('privacy.storage.desc')}</span>
+                  </div>
+                  <div>
+                    <button
+                      type="button"
+                      className="nextcue-btn nextcue-btn-danger"
+                      data-nextcue-privacy-clear-all="true"
+                      disabled={busy}
+                      onClick={() => setConfirmClear('privacy_all')}
+                    >
+                      {t('memory.clear.all')}
+                    </button>
+                  </div>
+                  {confirmClear === 'privacy_all' && (
+                    <div className="nextcue-confirm-box" role="alert">
+                      <span>{t('memory.clear.allConfirm')}</span>
+                      <div className="nextcue-row-wrap">
+                        <button
+                          type="button"
+                          className="nextcue-btn nextcue-btn-sm nextcue-btn-danger"
+                          data-nextcue-confirm-clear="privacy_all"
+                          disabled={busy}
+                          onClick={() => void handleClearAllMemory()}
+                        >
+                          {t('memory.clear.confirmBtn')}
+                        </button>
+                        <button
+                          type="button"
+                          className="nextcue-btn nextcue-btn-sm"
+                          onClick={() => setConfirmClear(null)}
+                        >
+                          {t('memory.clear.cancelBtn')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </details>
+            </section>
+
+            {/* Section 7: About */}
+            <section className="nextcue-card" data-nextcue-section="about">
+              <h3 className="nextcue-card-title">{t('section.about')}</h3>
+
+              <div className="nextcue-row">
+                <div className="nextcue-row-meta">
+                  <span className="nextcue-row-label">{t('about.product')}</span>
+                  <span className="nextcue-row-desc">
+                    {`${t('about.versionLabel')}: ${NEXTCUE_VERSION} · ${t(
+                      'about.licenseLabel',
+                    )}: ${NEXTCUE_LICENSE}`}
+                  </span>
+                </div>
+                <span className="nextcue-badge">{NEXTCUE_LICENSE}</span>
+              </div>
+
+              <div className="nextcue-divider" />
+
+              <div className="nextcue-row-meta">
+                <span className="nextcue-row-label">{t('about.commitments.title')}</span>
+                <p className="nextcue-card-desc">{t('about.commitments.body')}</p>
+              </div>
+
+              <details className="nextcue-details">
+                <summary className="nextcue-details-summary">{t('about.advanced.summary')}</summary>
+                <div className="nextcue-details-body">
+                  <p className="nextcue-card-desc">{t('about.advanced.body')}</p>
                 </div>
               </details>
             </section>

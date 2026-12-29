@@ -1,9 +1,11 @@
-// Phase 1 & Phase 2 overlay controller: next-message edge/manual prediction,
-// 800ms debounced draft continuation, manual draft trigger, and pendingSelfInsert partial acceptance.
+// Phases 1–4 overlay controller: next-message edge/manual prediction, 800ms debounced draft
+// continuation, pendingSelfInsert partial acceptance, per-group FIFO /feedback queue,
+// and sticky BudgetPaused state with /stats auto-recovery.
 import { countEffectiveGraphemes, extractNextChunk } from '../shared/chunker.ts'
 import { LIMITS } from '../shared/constants.ts'
 import type {
   ApiFailure,
+  FeedbackRequest,
   ModelRef,
   NextCueConfig,
   PredictionGuard,
@@ -22,6 +24,12 @@ export type RouteStatusNotice = {
   readonly code: RouteFailureCode
   readonly route: ModelRef
 }
+
+export type BudgetStatusNotice = {
+  readonly code: 'budget_paused'
+}
+
+export type OverlayStatusNotice = RouteStatusNotice | BudgetStatusNotice
 
 export type OverlayEnvironment = {
   readonly sessionId: string
@@ -45,7 +53,7 @@ export type OverlayEnvironment = {
 
 export type OverlayControllerSnapshot = {
   readonly prediction: PredictionState
-  readonly statusNotice: RouteStatusNotice | null
+  readonly statusNotice: OverlayStatusNotice | null
 }
 
 type PredictionOriginMode = 'next_message' | 'draft_continuation'
@@ -61,6 +69,16 @@ type PendingSelfInsert = {
   readonly hasRemainder: boolean
   readonly mode: PredictionOriginMode
 }
+
+type FeedbackGroup = {
+  readonly originKey: RequestKey
+  shownSent: boolean
+  shownRecorded: Promise<boolean> | null
+  terminalSent: boolean
+  queue: Promise<void>
+}
+
+const BUDGET_DATE_CHECK_INTERVAL_MS = 60_000
 
 function createViewId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -80,6 +98,13 @@ function sameSpan(a: TokenSpan, b: TokenSpan): boolean {
   return a.start === b.start && a.end === b.end && a.draftRev === b.draftRev
 }
 
+function localDateKey(date: Date): string {
+  const year = String(date.getFullYear()).padStart(4, '0')
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 /**
  * Pure whitespace differences (leading/trailing spaces, multiple spaces, extra newlines)
  * collapse identically for substantive-change comparison, without mutating raw draft sent to Host.
@@ -93,10 +118,11 @@ export class NextMessageOverlayController {
   private readonly api: NextCueClientApi
   private readonly store: NextCueClientStore
   private readonly getEnv: () => OverlayEnvironment
+  private readonly getNow: () => Date
   private readonly listeners = new Set<() => void>()
 
   private prediction: PredictionState = { state: 'Idle' }
-  private statusNotice: RouteStatusNotice | null = null
+  private statusNotice: OverlayStatusNotice | null = null
   private guardEditor: unknown = null
   private guardMode: PredictionOriginMode = 'next_message'
   private generation = 0
@@ -117,6 +143,15 @@ export class NextMessageOverlayController {
   private lastObservedDraftRev = -1
   private pendingSelfInsert: PendingSelfInsert | null = null
 
+  // Phase 3/4 per-group FIFO /feedback queue (strictly decoupled from prediction stream AbortController)
+  private activeFeedbackGroup: FeedbackGroup | null = null
+  private compositionPendingIgnore: { readonly group: FeedbackGroup; readonly index: 0 | 1 | 2 } | null = null
+
+  // Phase 4 BudgetPaused recovery state
+  private budgetPausedLocalDate: string | null = null
+  private budgetDateTimer: ReturnType<typeof setInterval> | null = null
+  private budgetRecheckInFlight: Promise<boolean> | null = null
+
   private disposed = false
 
   private snapshotCache: OverlayControllerSnapshot = {
@@ -129,11 +164,13 @@ export class NextMessageOverlayController {
     store: NextCueClientStore,
     getEnv: () => OverlayEnvironment,
     viewId?: string,
+    getNow?: () => Date,
   ) {
     this.api = api
     this.store = store
     this.getEnv = getEnv
     this.viewId = viewId ?? createViewId()
+    this.getNow = getNow ?? (() => new Date())
   }
 
   getSnapshot = (): OverlayControllerSnapshot => this.snapshotCache
@@ -147,6 +184,11 @@ export class NextMessageOverlayController {
 
   hasPendingSelfInsert(): boolean {
     return this.pendingSelfInsert !== null
+  }
+
+  /** Wait for any queued async /feedback requests in the current group (useful in deterministic tests). */
+  whenFeedbackIdle(): Promise<void> {
+    return this.activeFeedbackGroup?.queue ?? Promise.resolve()
   }
 
   private emit(): void {
@@ -231,6 +273,32 @@ export class NextMessageOverlayController {
     }
   }
 
+  private clearBudgetDateTimer(): void {
+    if (this.budgetDateTimer !== null) {
+      clearInterval(this.budgetDateTimer)
+      this.budgetDateTimer = null
+    }
+  }
+
+  private armBudgetDateTimer(): void {
+    this.clearBudgetDateTimer()
+    if (this.disposed) return
+    this.budgetDateTimer = setInterval(() => {
+      if (this.disposed || this.prediction.state !== 'BudgetPaused') {
+        this.clearBudgetDateTimer()
+        return
+      }
+      this.checkBudgetDateRollover()
+    }, BUDGET_DATE_CHECK_INTERVAL_MS)
+  }
+
+  private checkBudgetDateRollover(): void {
+    if (this.disposed || this.prediction.state !== 'BudgetPaused') return
+    if (this.budgetPausedLocalDate !== null && localDateKey(this.getNow()) !== this.budgetPausedLocalDate) {
+      void this.recheckBudgetRecovery()
+    }
+  }
+
   private abortRunningAnchorRequest(): void {
     if (this.runningAnchorController) {
       this.runningAnchorController.abort()
@@ -256,12 +324,97 @@ export class NextMessageOverlayController {
     this.guardEditor = null
   }
 
+  private createFeedbackGroup(originKey: RequestKey): FeedbackGroup {
+    const group: FeedbackGroup = {
+      originKey: {
+        requestId: originKey.requestId,
+        viewId: originKey.viewId,
+        sessionId: originKey.sessionId,
+        turnId: originKey.turnId,
+        policyRev: originKey.policyRev,
+        draftRev: originKey.draftRev,
+      },
+      shownSent: false,
+      shownRecorded: null,
+      terminalSent: false,
+      queue: Promise.resolve(),
+    }
+    this.activeFeedbackGroup = group
+    this.compositionPendingIgnore = null
+    return group
+  }
+
+  private getFeedbackGroupFor(requestId: string): FeedbackGroup | null {
+    return this.activeFeedbackGroup && this.activeFeedbackGroup.originKey.requestId === requestId
+      ? this.activeFeedbackGroup
+      : null
+  }
+
+  /**
+   * Called strictly when a preview group is actually painted on screen (not merely streamed or Safe-Hidden).
+   * Reports action='shown' at most once per requestId using an independent request.
+   */
+  markPreviewShown(requestId: string, index: 0 | 1 | 2): boolean {
+    if (this.disposed) return false
+    const active = this.getActivePreview()
+    if (!active || active.guard.requestId !== requestId) return false
+    if (!active.preview.candidates.some(c => c.index === index)) return false
+
+    const group = this.getFeedbackGroupFor(requestId)
+    if (!group || group.shownSent) return false
+    group.shownSent = true
+
+    const payload: FeedbackRequest = {
+      ...group.originKey,
+      index,
+      action: 'shown',
+    }
+    const recordedPromise = this.api
+      .feedback(payload)
+      .then(res => Boolean(res.ok && res.data.recorded), () => false)
+    group.shownRecorded = recordedPromise
+    group.queue = group.queue.then(() => recordedPromise.then(() => {}))
+    return true
+  }
+
+  private enqueueFollowupFeedback(
+    group: FeedbackGroup | null,
+    index: 0 | 1 | 2,
+    action: 'accept' | 'partial' | 'dismiss' | 'ignore',
+  ): void {
+    if (!group || !group.shownSent || !group.shownRecorded || group.terminalSent) return
+    group.terminalSent = true
+    const payload: FeedbackRequest = {
+      ...group.originKey,
+      index,
+      action,
+    }
+    const shownRecorded = group.shownRecorded
+    group.queue = group.queue.then(async () => {
+      const recorded = await shownRecorded
+      if (!recorded) return
+      await this.api.feedback(payload).catch(() => {})
+    })
+  }
+
+  /**
+   * Invalidate active prediction/debounce. Preserves sticky BudgetPaused until Host /stats confirms recovery.
+   */
   invalidate(nextState: 'Idle' | 'Dismissed' = 'Idle', clearNotice = false): void {
     this.generation += 1
     this.clearDebounceTimer()
     this.abortTransientAnchorRequest()
     this.pendingSelfInsert = null
+    this.compositionPendingIgnore = null
     this.abortPredictionGuard()
+
+    if (this.prediction.state === 'BudgetPaused') {
+      const noticeChanged = clearNotice && this.statusNotice !== null
+      if (clearNotice) this.statusNotice = null
+      if (noticeChanged) this.emit()
+      return
+    }
+
     const changed =
       this.prediction.state !== nextState || (clearNotice && this.statusNotice !== null)
     this.prediction = { state: nextState }
@@ -280,6 +433,11 @@ export class NextMessageOverlayController {
     this.abortRunningAnchorRequest()
     this.liveAnchor = null
     this.lastRequestedDraftNorm = null
+    if (this.prediction.state === 'BudgetPaused') {
+      this.invalidate('Idle', false)
+      void this.recheckBudgetRecovery()
+      return
+    }
     this.invalidate('Idle', true)
   }
 
@@ -297,10 +455,95 @@ export class NextMessageOverlayController {
     this.lastObservedDraft = null
     this.lastObservedDraftRev = -1
     this.invalidate('Idle', true)
+    this.checkBudgetDateRollover()
   }
 
   handleBlur(): void {
+    // Blur NEVER counts as 'ignore'.
     this.invalidate('Idle', false)
+  }
+
+  handleCompositionStart(): void {
+    const active = this.getActivePreview()
+    let pendingIgnore: { readonly group: FeedbackGroup; readonly index: 0 | 1 | 2 } | null = null
+    if (active) {
+      const group = this.getFeedbackGroupFor(active.guard.requestId)
+      if (group && group.shownSent && !group.terminalSent) {
+        pendingIgnore = { group, index: active.preview.selectedIndex }
+      }
+    }
+    this.invalidate('Idle', false)
+    this.compositionPendingIgnore = pendingIgnore
+  }
+
+  handleCompositionEnd(): void {
+    // If IME composition ended without modifying draft (e.g. cancelled with Esc), do not infer 'ignore'.
+    this.compositionPendingIgnore = null
+  }
+
+  /**
+   * Called on explicit user input (beforeinput) in the composer.
+   * Reports 'ignore' ONLY if a preview was painted on screen and has not yet been accepted/partial/dismissed.
+   */
+  handleUserTyping(): void {
+    if (this.disposed || this.pendingSelfInsert) return
+    const active = this.getActivePreview()
+    if (active) {
+      const group = this.getFeedbackGroupFor(active.guard.requestId)
+      this.enqueueFollowupFeedback(group, active.preview.selectedIndex, 'ignore')
+    } else if (this.compositionPendingIgnore) {
+      const pending = this.compositionPendingIgnore
+      this.compositionPendingIgnore = null
+      this.enqueueFollowupFeedback(pending.group, pending.index, 'ignore')
+    }
+    this.invalidate('Idle', true)
+  }
+
+  /**
+   * Called when window/tab regains focus or visibility; rechecks /stats if currently BudgetPaused.
+   */
+  handleWindowFocusOrVisibility(): void {
+    if (this.disposed) return
+    if (this.prediction.state === 'BudgetPaused') {
+      void this.recheckBudgetRecovery()
+    }
+  }
+
+  /**
+   * Re-query POST /stats({ op: 'read' }) and exit BudgetPaused ONLY when neither day nor month is paused.
+   * Never replays old prediction requests.
+   */
+  recheckBudgetRecovery(): Promise<boolean> {
+    if (this.disposed || this.prediction.state !== 'BudgetPaused') {
+      return Promise.resolve(false)
+    }
+    if (this.budgetRecheckInFlight) {
+      return this.budgetRecheckInFlight
+    }
+    const run = (async (): Promise<boolean> => {
+      const res = await this.api.stats('read')
+      if (this.disposed || this.prediction.state !== 'BudgetPaused') return false
+      if (!res.ok) return false
+      if (res.data.day.budget !== 'paused' && res.data.month.budget !== 'paused') {
+        this.budgetPausedLocalDate = null
+        this.clearBudgetDateTimer()
+        this.store.resetBudgetNotices()
+        this.prediction = { state: 'Idle' }
+        if (this.statusNotice?.code === 'budget_paused') {
+          this.statusNotice = null
+        }
+        this.emit()
+        return true
+      }
+      this.budgetPausedLocalDate = localDateKey(this.getNow())
+      return false
+    })().finally(() => {
+      if (this.budgetRecheckInFlight === run) {
+        this.budgetRecheckInFlight = null
+      }
+    })
+    this.budgetRecheckInFlight = run
+    return run
   }
 
   /**
@@ -322,7 +565,7 @@ export class NextMessageOverlayController {
     if (!pending.hasRemainder) {
       this.generation += 1
       this.guardEditor = null
-      if (this.prediction.state !== 'Idle') {
+      if (this.prediction.state !== 'Idle' && this.prediction.state !== 'BudgetPaused') {
         this.prediction = { state: 'Idle' }
         this.emit()
       }
@@ -392,6 +635,13 @@ export class NextMessageOverlayController {
     if (this.disposed) return
     const env = this.getEnv()
 
+    if (this.prediction.state === 'BudgetPaused') {
+      this.lastObservedDraft = env.draft
+      this.lastObservedDraftRev = env.draftRev
+      this.checkBudgetDateRollover()
+      return
+    }
+
     // 1. Check pending self-insert first (swallows debounce and rebinds partial remainder on the same frame).
     if (this.pendingSelfInsert) {
       const pending = this.pendingSelfInsert
@@ -414,7 +664,7 @@ export class NextMessageOverlayController {
       this.invalidate('Idle', false)
     }
 
-    // 2. Non-plain, claimed, running, or reference-chip states always clear preview & debounce.
+    // 2. Non-plain, claimed, running, or reference-chip states always clear preview & debounce (never 'ignore').
     if (env.phase !== 'plain' || env.hasClaim || env.running || !this.hasNoOccurrences(env)) {
       this.lastObservedDraft = env.draft
       this.lastObservedDraftRev = env.draftRev
@@ -424,6 +674,7 @@ export class NextMessageOverlayController {
 
     // 3. Empty box: clear draft comparison state; invalidate if a non-empty or stale guard exists.
     if (env.draft === '') {
+      const prevDraft = this.lastObservedDraft
       this.lastRequestedDraftNorm = null
       this.lastObservedDraft = ''
       this.lastObservedDraftRev = env.draftRev
@@ -438,13 +689,25 @@ export class NextMessageOverlayController {
         this.prediction.state === 'Ready'
       ) {
         if (this.prediction.guard.draftSnapshot !== '' || this.prediction.guard.draftRev !== env.draftRev) {
+          if (
+            (this.prediction.state === 'Streaming' || this.prediction.state === 'Ready') &&
+            this.prediction.guard.draftSnapshot !== ''
+          ) {
+            const group = this.getFeedbackGroupFor(this.prediction.guard.requestId)
+            this.enqueueFollowupFeedback(group, this.prediction.preview.selectedIndex, 'ignore')
+          }
           this.invalidate('Idle', false)
         }
+      } else if (this.compositionPendingIgnore && prevDraft !== null && prevDraft !== '') {
+        const pending = this.compositionPendingIgnore
+        this.compositionPendingIgnore = null
+        this.enqueueFollowupFeedback(pending.group, pending.index, 'ignore')
       }
       return
     }
 
     // 4. Non-empty draft: ignore duplicate notifications for the exact same (draft, draftRev).
+    const prevDraft = this.lastObservedDraft
     const sameDraftState =
       this.lastObservedDraft === env.draft && this.lastObservedDraftRev === env.draftRev
     this.lastObservedDraft = env.draft
@@ -457,19 +720,31 @@ export class NextMessageOverlayController {
       this.prediction.state === 'Ready'
     ) {
       if (this.prediction.guard.draftSnapshot !== env.draft || this.prediction.guard.draftRev !== env.draftRev) {
+        // Explicit user typing of different content while a preview is shown -> report 'ignore'.
+        if (
+          (this.prediction.state === 'Streaming' || this.prediction.state === 'Ready') &&
+          this.prediction.guard.draftSnapshot !== env.draft
+        ) {
+          const group = this.getFeedbackGroupFor(this.prediction.guard.requestId)
+          this.enqueueFollowupFeedback(group, this.prediction.preview.selectedIndex, 'ignore')
+        }
         this.invalidate('Idle', true)
       } else if (sameDraftState) {
         return
       }
-    } else if (sameDraftState) {
-      return
+    } else {
+      if (this.compositionPendingIgnore && prevDraft !== env.draft) {
+        const pending = this.compositionPendingIgnore
+        this.compositionPendingIgnore = null
+        this.enqueueFollowupFeedback(pending.group, pending.index, 'ignore')
+      }
+      if (sameDraftState) {
+        return
+      }
     }
 
     // 5. Schedule debounced draft continuation when all gates & thresholds are met.
     this.clearDebounceTimer()
-    if (this.prediction.state === 'BudgetPaused') {
-      return
-    }
 
     const settings = this.store.getSnapshot().settings
     if (
@@ -515,6 +790,7 @@ export class NextMessageOverlayController {
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null
       if (this.disposed || scheduledGen !== this.generation) return
+      if (this.prediction.state === 'BudgetPaused') return
       const freshEnv = this.getEnv()
       const freshSettings = this.store.getSnapshot().settings
       if (
@@ -592,6 +868,13 @@ export class NextMessageOverlayController {
     const env = this.getEnv()
     const settings = this.store.getSnapshot().settings
 
+    if (this.prediction.state === 'BudgetPaused') {
+      this.hasObservedInitialRunning = true
+      this.prevRunning = running
+      this.checkBudgetDateRollover()
+      return
+    }
+
     if (!this.hasObservedInitialRunning) {
       this.hasObservedInitialRunning = true
       this.prevRunning = running
@@ -642,6 +925,7 @@ export class NextMessageOverlayController {
     this.liveAnchor = null
     this.invalidate('Idle', false)
 
+    if (this.prediction.state === 'BudgetPaused') return
     if (!this.isNextMessagePolicyEligible(config) || !policyRev) return
 
     const controller = new AbortController()
@@ -674,7 +958,7 @@ export class NextMessageOverlayController {
 
   /** If settings finished loading while a turn is already running, obtain the live running anchor. */
   syncRunningAnchorIfNeeded(): void {
-    if (this.disposed) return
+    if (this.disposed || this.prediction.state === 'BudgetPaused') return
     const env = this.getEnv()
     const settings = this.store.getSnapshot().settings
     if (
@@ -691,8 +975,15 @@ export class NextMessageOverlayController {
 
   async triggerManual(): Promise<void> {
     if (this.disposed) return
-    if (this.prediction.state === 'BudgetPaused') return
     const env = this.getEnv()
+    if (this.prediction.state === 'BudgetPaused') {
+      this.checkBudgetDateRollover()
+      if (this.store.claimBudgetNotice(env.sessionId)) {
+        this.statusNotice = { code: 'budget_paused' }
+        this.emit()
+      }
+      return
+    }
     const settings = this.store.getSnapshot().settings
     if (!settings || env.running) return
 
@@ -774,7 +1065,7 @@ export class NextMessageOverlayController {
   }
 
   private async startDraftPrediction(trigger: 'pause' | 'manual'): Promise<void> {
-    if (this.disposed) return
+    if (this.disposed || this.prediction.state === 'BudgetPaused') return
     const env = this.getEnv()
     const settings = this.store.getSnapshot().settings
     if (
@@ -812,6 +1103,7 @@ export class NextMessageOverlayController {
     this.clearDebounceTimer()
     this.abortTransientAnchorRequest()
     this.pendingSelfInsert = null
+    this.compositionPendingIgnore = null
     this.abortPredictionGuard()
 
     const anchorAbort = new AbortController()
@@ -885,6 +1177,7 @@ export class NextMessageOverlayController {
       controller,
     }
 
+    this.createFeedbackGroup(key)
     this.guardEditor = initialEditor
     this.guardMode = 'draft_continuation'
     this.prediction = { state: 'Requesting', guard }
@@ -953,7 +1246,7 @@ export class NextMessageOverlayController {
     anchor: TurnAnchor,
     trigger: 'completed' | 'manual',
   ): Promise<void> {
-    if (this.disposed) return
+    if (this.disposed || this.prediction.state === 'BudgetPaused') return
     const env = this.getEnv()
     const settings = this.store.getSnapshot().settings
     if (
@@ -991,6 +1284,7 @@ export class NextMessageOverlayController {
     this.clearDebounceTimer()
     this.abortTransientAnchorRequest()
     this.pendingSelfInsert = null
+    this.compositionPendingIgnore = null
     this.abortPredictionGuard()
 
     const controller = new AbortController()
@@ -1009,6 +1303,7 @@ export class NextMessageOverlayController {
       controller,
     }
 
+    this.createFeedbackGroup(key)
     this.guardEditor = editorIdentity
     this.guardMode = 'next_message'
     this.prediction = { state: 'Requesting', guard }
@@ -1131,6 +1426,7 @@ export class NextMessageOverlayController {
     this.clearDebounceTimer()
     this.abortTransientAnchorRequest()
     this.pendingSelfInsert = null
+    this.compositionPendingIgnore = null
     this.abortPredictionGuard()
 
     if (failure.code === 'stale') {
@@ -1143,6 +1439,11 @@ export class NextMessageOverlayController {
 
     if (failure.code === 'budget_paused') {
       this.prediction = { state: 'BudgetPaused' }
+      this.budgetPausedLocalDate = localDateKey(this.getNow())
+      this.armBudgetDateTimer()
+      if (this.store.claimBudgetNotice(sessionId)) {
+        this.statusNotice = { code: 'budget_paused' }
+      }
       this.emit()
       return
     }
@@ -1187,12 +1488,14 @@ export class NextMessageOverlayController {
   }
 
   dismissPreview(): boolean {
-    if (
-      this.prediction.state === 'Debouncing' ||
-      this.prediction.state === 'Requesting' ||
-      this.prediction.state === 'Streaming' ||
-      this.prediction.state === 'Ready'
-    ) {
+    if (this.prediction.state === 'Streaming' || this.prediction.state === 'Ready') {
+      const group = this.getFeedbackGroupFor(this.prediction.guard.requestId)
+      const wireIndex = this.prediction.preview.selectedIndex
+      this.enqueueFollowupFeedback(group, wireIndex, 'dismiss')
+      this.invalidate('Dismissed', false)
+      return true
+    }
+    if (this.prediction.state === 'Debouncing' || this.prediction.state === 'Requesting') {
       this.invalidate('Dismissed', false)
       return true
     }
@@ -1241,13 +1544,8 @@ export class NextMessageOverlayController {
 
   /**
    * Partial acceptance (Ctrl+→ / macOS Option+→, 01 §3.3):
-   * 1. Re-verify editor, focus, collapsed end selection, originalSpan & draftRev.
-   * 2. Extract next semantic chunk via shared extractNextChunk(remaining).
-   * 3. Synchronously abort in-flight stream, discard other candidates, preserve original wire index
-   *    and cumulative UTF-16 offset, and arm pendingSelfInsert.
-   * 4. Call ONLY inputActions.insertText(chunk, originalSpan); on false, abort to Idle immediately.
-   * 5. Upon matching (expectedDraft, draftRev > baseDraftRev), swallow debounce and atomically rebind
-   *    remaining text as a single-candidate Ready preview on the same frame.
+   * Only reports 'partial' after the first successful insertText; subsequent chunks or remainder
+   * completion never re-report 'partial' or change it to 'accept' (partial_accepted wins).
    */
   acceptPartial(): boolean {
     const active = this.getActivePreview()
@@ -1272,6 +1570,8 @@ export class NextMessageOverlayController {
       return false
     }
 
+    const feedbackGroup = this.getFeedbackGroupFor(guard.requestId)
+    const isFirstPartial = preview.consumed === 0
     const newConsumed = preview.consumed + chunk.length
     const expectedDraft = guard.draftSnapshot + chunk
     const hasRemainder = newConsumed < selected.text.length
@@ -1282,6 +1582,7 @@ export class NextMessageOverlayController {
     this.generation += 1
     this.clearDebounceTimer()
     this.abortTransientAnchorRequest()
+    this.compositionPendingIgnore = null
     guard.controller.abort()
 
     const pending: PendingSelfInsert = {
@@ -1325,6 +1626,11 @@ export class NextMessageOverlayController {
       return false
     }
 
+    // Async non-blocking /feedback('partial') ONLY after insertText succeeded for the first chunk.
+    if (isFirstPartial) {
+      this.enqueueFollowupFeedback(feedbackGroup, selected.index, 'partial')
+    }
+
     // If the host input store synchronously updated getEnv() during insertText, rebind right away.
     const postEnv = this.getEnv()
     if (
@@ -1341,6 +1647,7 @@ export class NextMessageOverlayController {
   /**
    * Tab full acceptance: strictly re-verify same editor, focus, collapsed end selection,
    * originalSpan & draftRev, then invoke ONLY inputActions.insertText(text, originalSpan).
+   * Reports 'accept' ONLY after insertText returns true and ONLY if not already partially accepted.
    * Never calls setDraft, submit, or synthesizes send keys.
    */
   acceptFull(): boolean {
@@ -1365,6 +1672,8 @@ export class NextMessageOverlayController {
       return false
     }
 
+    const feedbackGroup = this.getFeedbackGroupFor(guard.requestId)
+    const wasAlreadyPartial = preview.consumed > 0
     const expectedDraft = guard.draftSnapshot + textToInsert
     const editorIdentity = this.guardEditor
     const mode = this.guardMode
@@ -1407,6 +1716,10 @@ export class NextMessageOverlayController {
       return false
     }
 
+    if (!wasAlreadyPartial) {
+      this.enqueueFollowupFeedback(feedbackGroup, selected.index, 'accept')
+    }
+
     const postEnv = this.getEnv()
     if (
       this.pendingSelfInsert === pending &&
@@ -1421,8 +1734,17 @@ export class NextMessageOverlayController {
 
   dispose(): void {
     this.disposed = true
+    this.clearBudgetDateTimer()
     this.abortRunningAnchorRequest()
-    this.invalidate('Idle', true)
+    this.generation += 1
+    this.clearDebounceTimer()
+    this.abortTransientAnchorRequest()
+    this.pendingSelfInsert = null
+    this.compositionPendingIgnore = null
+    this.abortPredictionGuard()
+    this.prediction = { state: 'Idle' }
+    this.statusNotice = null
+    this.budgetPausedLocalDate = null
     this.liveAnchor = null
     this.listeners.clear()
   }

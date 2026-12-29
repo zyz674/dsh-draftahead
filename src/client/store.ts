@@ -1,5 +1,5 @@
 // Client plugin-scoped runtime store: settings cache, cross-view invalidation,
-// lastActiveSessionId tracking, serialized settings writes, and route-notice dedupe.
+// lastActiveSessionId tracking, serialized settings writes, and notice dedupe.
 import type {
   ApiFailure,
   LineConfig,
@@ -51,6 +51,7 @@ export class NextCueClientStore {
   private readonly activeOverlays = new Map<string, string>() // viewId -> sessionId
   private lastActiveSessionId: string | null = null
   private readonly shownRouteNotices = new Set<string>()
+  private readonly shownBudgetNotices = new Set<string>()
   private readonly listeners = new Set<() => void>()
   private readonly invalidationListeners = new Set<() => void>()
   private pendingRead: Promise<ApiResult<SettingsSnapshot>> | null = null
@@ -148,6 +149,28 @@ export class NextCueClientStore {
     this.shownRouteNotices.clear()
   }
 
+  /** Returns true at most once per session until budget changes or pause clears. */
+  claimBudgetNotice(sessionId: string): boolean {
+    if (this.shownBudgetNotices.has(sessionId)) return false
+    this.shownBudgetNotices.add(sessionId)
+    return true
+  }
+
+  resetBudgetNotices(): void {
+    this.shownBudgetNotices.clear()
+  }
+
+  /** Synchronize a rotated policyRev returned by /memory mutations so follow-up writes stay current. */
+  syncPolicyRev(nextPolicyRev: string): void {
+    if (this.disposed || !this.settings || this.settings.policyRev === nextPolicyRev) return
+    this.settings = {
+      ...this.settings,
+      policyRev: nextPolicyRev,
+    }
+    this.broadcastInvalidation()
+    this.emit()
+  }
+
   async refreshSettings(force = false): Promise<ApiResult<SettingsSnapshot>> {
     if (this.disposed) return { ok: false, status: 0, failure: null, aborted: true }
     if (!force && this.pendingRead) return this.pendingRead
@@ -161,8 +184,14 @@ export class NextCueClientStore {
       this.loading = false
       if (result.ok) {
         const changed = this.settings?.policyRev !== result.data.policyRev
+        const budgetChanged =
+          JSON.stringify(this.settings?.config.local.budget ?? null) !==
+          JSON.stringify(result.data.config.local.budget ?? null)
         this.settings = result.data
         this.error = null
+        if (budgetChanged) {
+          this.resetBudgetNotices()
+        }
         if (changed) {
           this.broadcastInvalidation()
         }
@@ -191,6 +220,7 @@ export class NextCueClientStore {
       return this.writeSection(section, value, read.data.policyRev)
     }
 
+    const prevBudget = JSON.stringify(this.settings?.config.local.budget ?? null)
     const result = await this.api.writeSettings({
       op: 'write',
       policyRev: rev,
@@ -204,6 +234,9 @@ export class NextCueClientStore {
       this.settings = result.data
       this.error = null
       this.resetRouteNotices()
+      if (section === 'local' && prevBudget !== JSON.stringify(result.data.config.local.budget ?? null)) {
+        this.resetBudgetNotices()
+      }
       this.broadcastInvalidation()
       this.emit()
       return { ok: true, snapshot: result.data }
@@ -238,7 +271,7 @@ export class NextCueClientStore {
   }
 
   /**
-   * Serialized Phase 1 one-click onboarding:
+   * Serialized one-click onboarding:
    * 1. Write `privacy` adding `provider` to `authorizedProviders` -> obtains fresh `policyRev`.
    * 2. If `canEditLine` and `!line.enabled`, write `line` with `enabled: true` using the new `policyRev`.
    */
@@ -289,6 +322,7 @@ export class NextCueClientStore {
     this.activeOverlays.clear()
     this.lastActiveSessionId = null
     this.shownRouteNotices.clear()
+    this.shownBudgetNotices.clear()
     this.broadcastInvalidation()
     this.listeners.clear()
     this.invalidationListeners.clear()

@@ -1,19 +1,27 @@
-// Same-origin Fetch transport for NextCue exact POST endpoints (Phase 1 & Phase 2).
+// Same-origin Fetch transport for all 7 NextCue exact POST endpoints (Phases 1–4).
+// Never logs session content, config, or raw responses to console.
 import { PATHS } from '../shared/constants.ts'
 import type {
   ApiFailure,
+  FeedbackRequest,
+  MemoryRequest,
+  MemorySnapshot,
   ModelChoice,
   PredictionRequest,
   RequestKey,
   SettingsRequest,
   SettingsSnapshot,
+  Statistics,
   TurnAnchor,
   TurnRequest,
 } from '../shared/contracts.ts'
 import {
   isApiFailure,
+  isFeedbackResponse,
+  isMemorySnapshot,
   isModelsResponse,
   isSettingsSnapshot,
+  isStatistics,
   isTurnAnchor,
 } from './guards.ts'
 import { consumePredictionStream, type CandidateFrame, type StreamResult } from './ndjson.ts'
@@ -46,6 +54,9 @@ export interface NextCueClientApi {
     onCandidate: (candidate: CandidateFrame) => void,
     signal: AbortSignal,
   ): Promise<PredictStartResult>
+  memory(request: MemoryRequest, signal?: AbortSignal): Promise<ApiResult<MemorySnapshot>>
+  feedback(request: FeedbackRequest, signal?: AbortSignal): Promise<ApiResult<{ recorded: boolean }>>
+  stats(op: 'read' | 'clear', signal?: AbortSignal): Promise<ApiResult<Statistics>>
 }
 
 function isAbortError(error: unknown, signal?: AbortSignal): boolean {
@@ -97,6 +108,77 @@ export function buildDraftContinuationPredictPayload(
     mode: 'draft_continuation',
     trigger,
     draft,
+  }
+}
+
+export function buildMemoryPayload(request: MemoryRequest): MemoryRequest {
+  switch (request.op) {
+    case 'read':
+      return request.scope === 'project'
+        ? { op: 'read', scope: 'project', sessionId: request.sessionId }
+        : { op: 'read', scope: 'global' }
+    case 'save':
+      return request.scope === 'project'
+        ? {
+            op: 'save',
+            scope: 'project',
+            sessionId: request.sessionId,
+            policyRev: request.policyRev,
+            ...(request.id !== undefined ? { id: request.id } : {}),
+            rule: request.rule,
+            enabled: request.enabled,
+          }
+        : {
+            op: 'save',
+            scope: 'global',
+            policyRev: request.policyRev,
+            ...(request.id !== undefined ? { id: request.id } : {}),
+            rule: request.rule,
+            enabled: request.enabled,
+          }
+    case 'delete':
+      return request.scope === 'project'
+        ? {
+            op: 'delete',
+            scope: 'project',
+            sessionId: request.sessionId,
+            policyRev: request.policyRev,
+            id: request.id,
+          }
+        : {
+            op: 'delete',
+            scope: 'global',
+            policyRev: request.policyRev,
+            id: request.id,
+          }
+    case 'clear':
+      return request.scope === 'project'
+        ? { op: 'clear', scope: 'project', sessionId: request.sessionId, policyRev: request.policyRev }
+        : { op: 'clear', scope: 'global', policyRev: request.policyRev }
+    case 'authorize_history':
+      return {
+        op: 'authorize_history',
+        policyRev: request.policyRev,
+        sessionId: request.sessionId,
+        historySessionIds: [...request.historySessionIds],
+      }
+    case 'clear_all':
+      return { op: 'clear_all', policyRev: request.policyRev }
+  }
+}
+
+export function buildFeedbackPayload(request: FeedbackRequest): FeedbackRequest {
+  // Strictly transmit only the original 6-field RequestKey + wire index + action.
+  // Never include draft text, originalSpan, diffs, or final outcome classifications.
+  return {
+    requestId: request.requestId,
+    viewId: request.viewId,
+    sessionId: request.sessionId,
+    turnId: request.turnId,
+    policyRev: request.policyRev,
+    draftRev: request.draftRev,
+    index: request.index,
+    action: request.action,
   }
 }
 
@@ -221,6 +303,18 @@ export function createClientApi(fetchImpl?: FetchLike): NextCueClientApi {
         onCandidate,
         signal,
       )
+    },
+
+    memory(request, signal) {
+      return postJson(PATHS.memory, buildMemoryPayload(request), isMemorySnapshot, signal)
+    },
+
+    feedback(request, signal) {
+      return postJson(PATHS.feedback, buildFeedbackPayload(request), isFeedbackResponse, signal)
+    },
+
+    stats(op, signal) {
+      return postJson(PATHS.stats, { op }, isStatistics, signal)
     },
   }
 }

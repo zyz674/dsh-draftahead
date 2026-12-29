@@ -1,6 +1,7 @@
-// Phase 1 & Phase 2 conversation.input.overlay component:
+// Phases 1–4 conversation.input.overlay component:
 // Mode A empty-box next-message mirror, Mode B multi-line draft text-indent mirror + Safe Hide,
-// Lexical root replacement observer, 5-layer IME & trigger-menu yield, and route notice bar.
+// Lexical root replacement observer, 5-layer IME & trigger-menu yield, first-paint /feedback('shown'),
+// and non-blocking route / budget_paused status notice bar with window-focus recovery.
 import React from './react.ts'
 import type { NextCueClientApi } from './api.ts'
 import type {
@@ -239,7 +240,7 @@ export function createOverlayView(
     }, [controller, draft, draftRev, phase, hasClaim, occurrencesCount])
 
     // Card-scoped DOM discovery, Lexical root replacement MutationObserver,
-    // capture-phase keydown, IME/blur/input/selectionchange listeners, and rAF geometry sync.
+    // capture-phase keydown, IME/blur/input/selectionchange/window-focus listeners, and rAF geometry sync.
     const configEnabled = Boolean(storeSnap.settings?.config.line.enabled)
 
     React.useEffect(() => {
@@ -344,17 +345,18 @@ export function createOverlayView(
 
       const onCompositionStart = () => {
         imeRef.current.composing = true
-        controller.invalidate('Idle', false)
+        controller.handleCompositionStart()
       }
 
       const onCompositionEnd = () => {
         imeRef.current.composing = false
         imeRef.current.lastCompositionEndAt =
           typeof performance !== 'undefined' ? performance.now() : Date.now()
+        controller.handleCompositionEnd()
       }
 
       const onBeforeInput = () => {
-        controller.invalidate('Idle', true)
+        controller.handleUserTyping()
       }
 
       const onBlur = () => {
@@ -363,7 +365,18 @@ export function createOverlayView(
 
       const onFocus = () => {
         store.markOverlayActive(controller.viewId, latestPropsRef.current.sessionId)
+        controller.handleWindowFocusOrVisibility()
         scheduleMeasure()
+      }
+
+      const onWindowFocus = () => {
+        controller.handleWindowFocusOrVisibility()
+      }
+
+      const onVisibilityChange = () => {
+        if (document.visibilityState === 'visible') {
+          controller.handleWindowFocusOrVisibility()
+        }
       }
 
       const onScroll = () => {
@@ -470,6 +483,8 @@ export function createOverlayView(
       const onViewportResize = () => scheduleMeasure()
       vv?.addEventListener('resize', onViewportResize)
       document.addEventListener('selectionchange', onSelectionChange)
+      window.addEventListener('focus', onWindowFocus)
+      document.addEventListener('visibilitychange', onVisibilityChange)
 
       let fontsCanceled = false
       void document.fonts?.ready?.then(() => {
@@ -484,11 +499,17 @@ export function createOverlayView(
         themeObserver.disconnect()
         vv?.removeEventListener('resize', onViewportResize)
         document.removeEventListener('selectionchange', onSelectionChange)
+        window.removeEventListener('focus', onWindowFocus)
+        document.removeEventListener('visibilitychange', onVisibilityChange)
         unbindNodes()
       }
     }, [controller, configEnabled, sessionId])
 
     // Compute visible preview state.
+    const activeGuard =
+      ctrlSnap.prediction.state === 'Streaming' || ctrlSnap.prediction.state === 'Ready'
+        ? ctrlSnap.prediction.guard
+        : null
     const activePreview =
       ctrlSnap.prediction.state === 'Streaming' || ctrlSnap.prediction.state === 'Ready'
         ? ctrlSnap.prediction.preview
@@ -517,6 +538,17 @@ export function createOverlayView(
       setGeometry(nextGeom)
     }, [canShowGhost, draft, draftRev, remainingText, activePreview?.candidates.length])
 
+    // Report /feedback('shown') strictly once per requestId only when the ghost actually paints (not Safe-Hidden).
+    const isGhostPainted = Boolean(canShowGhost && activeGuard && activePreview && selectedCandidate && geometry)
+    const paintedRequestId = isGhostPainted && activeGuard ? activeGuard.requestId : null
+    const paintedIndex = isGhostPainted && selectedCandidate ? selectedCandidate.index : null
+
+    React.useLayoutEffect(() => {
+      if (paintedRequestId !== null && paintedIndex !== null) {
+        controller.markPreviewShown(paintedRequestId, paintedIndex)
+      }
+    }, [controller, paintedRequestId])
+
     const notice = ctrlSnap.statusNotice
     const selectedPos =
       activePreview && selectedCandidate
@@ -525,7 +557,7 @@ export function createOverlayView(
 
     return (
       <div ref={overlayRef} className="nextcue-overlay-root" data-nextcue-overlay="true">
-        {canShowGhost && activePreview && selectedCandidate && geometry && (
+        {isGhostPainted && activePreview && selectedCandidate && geometry && (
           <div
             className="nextcue-ghost-clip"
             aria-hidden="true"
@@ -564,7 +596,7 @@ export function createOverlayView(
           </div>
         )}
 
-        {canShowGhost && geometry && activePreview && activePreview.candidates.length > 1 && (
+        {isGhostPainted && geometry && activePreview && activePreview.candidates.length > 1 && (
           <div className="nextcue-multi-badge" aria-hidden="true">
             {t('overlay.hint.multi', {
               current: selectedPos || 1,
@@ -576,10 +608,12 @@ export function createOverlayView(
         {notice && (
           <div className="nextcue-status-bar" role="status" aria-live="polite" data-nextcue-status={notice.code}>
             <span>
-              {t(`overlay.notice.${notice.code}`, {
-                provider: notice.route.provider,
-                model: notice.route.model,
-              })}
+              {notice.code === 'budget_paused'
+                ? t('overlay.notice.budget_paused')
+                : t(`overlay.notice.${notice.code}`, {
+                    provider: notice.route.provider,
+                    model: notice.route.model,
+                  })}
             </span>
             <button
               type="button"
