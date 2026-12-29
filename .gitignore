@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+.tmp/
+*.tsbuildinfo
+*.tgz
+npm-debug.log*
+.env
+.env.*
+!.env.example
