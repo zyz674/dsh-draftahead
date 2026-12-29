@@ -17,7 +17,7 @@ function unsafe(text: string) {
 }
 
 // Compare normalized bigram multisets. Reordering a few words needn't create a new intent.
-function similar(a: string, b: string): boolean {
+export function similar(a: string, b: string): boolean {
   if (a === b) return true
   if (Math.min(a.length, b.length) < 5) return false
   const counts = new Map<string, number>()

@@ -17,7 +17,7 @@ test('built plugin mounts and unmounts with actual Cordis and mock DSH services'
   for (const [name, value] of Object.entries({ connection, sessions: {}, agents: {}, llm: {} })) ctx.provide(name, value)
   const fiber = await ctx.plugin(plugin, {})
   try {
-    assert.equal(routes.size, 4)
+    assert.equal(routes.size, 6)
     const read = await ok(routes.get(PATHS.settings).fetch(request(PATHS.settings, { op: 'read' })))
     assert.equal(read.canEditLine, false)
     assert.equal(read.config.line.enabled, false)
@@ -35,6 +35,7 @@ test('built Host resolves optional Cordis workspace ownership and drops draft re
   for (const service of ['profileContext', 'workspaceRegistry', 'sessions', 'agents', 'llm']) {
     ctx.provide(service, f.ctx[service])
   }
+  ctx.provide('sessionPersistence', { list: async () => [{ header: { id: 'past' }, revision: 'opaque' }] })
   ctx.provide('connection', { fetch: { register(route) {
     return ctx.effect(() => {
       f.routes.set(route.path, route)
@@ -49,6 +50,9 @@ test('built Host resolves optional Cordis workspace ownership and drops draft re
     await run()
     assert.equal(f.state.calls.length, 1)
     f.state.workspace = { id: 'project' }
+    f.ctx.workspaceRegistry.resolveBySession = id => ['session', 'past'].includes(id) ? f.state.workspace : undefined
+    const memory = await ok(f.post('memory', { op: 'read', scope: 'project', sessionId: 'session' }))
+    assert.deepEqual(memory.availableHistorySessions, [{ id: 'past' }])
     await run()
     assert.equal(f.state.calls.length, 2)
     f.state.stream = async function *() { yield suggestion; await forever }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { renameSync } from 'node:fs'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
 import { dshPath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { z } from 'zod'
@@ -57,10 +58,11 @@ function locations(profile: Host['profileContext']) {
     partition: { dataRoot: dshPath({ category: 'data', dshHome }), profile: profile.name },
     local: dshPath({ category: 'config', dshHome }, 'dsh-nextcue', segment, 'local.json'),
     privacy: dshPath({ category: 'data', dshHome }, 'dsh-nextcue', segment, 'privacy.json'),
+    memory: dshPath({ category: 'data', dshHome }, 'dsh-nextcue', segment, 'memory'),
   }
 }
 
-async function load<T>(path: string, schema: z.ZodType<T>, defaults: T): Promise<T> {
+export async function load<T>(path: string, schema: z.ZodType<T>, defaults: T): Promise<T> {
   try {
     return schema.parse(JSON.parse(await readFile(path, 'utf8')))
   } catch (error) {
@@ -69,15 +71,26 @@ async function load<T>(path: string, schema: z.ZodType<T>, defaults: T): Promise
   }
 }
 
-async function save(path: string, value: unknown, signal: AbortSignal) {
-  const temp = path + '.' + randomUUID() + '.tmp'
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+export async function saveFiles(files: [string, unknown][], signal: AbortSignal,
+  guard?: () => void, changed?: () => void) {
+  const staged: [string, string][] = []
   try {
-    await writeFile(temp, JSON.stringify(value), { signal, mode: 0o600, flag: 'wx' })
+    for (const [path, value] of files) {
+      const temp = path + '.' + randomUUID() + '.tmp'
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+      staged.push([temp, path])
+      await writeFile(temp, JSON.stringify(value), { signal, mode: 0o600, flag: 'wx' })
+    }
+    // No yield between the last ownership/revocation check and publication.
     signal.throwIfAborted()
-    await rename(temp, path)
+    guard?.()
+    try {
+      for (const [temp, path] of staged) renameSync(temp, path)
+    } finally {
+      changed?.()
+    }
   } finally {
-    await rm(temp, { force: true })
+    await Promise.all(staged.map(([temp]) => rm(temp, { force: true })))
   }
 }
 
@@ -121,6 +134,25 @@ export function createSettings(ctx: Host, row: Record<string, unknown>, invalida
     invalidate()
   }
 
+  // Policy writes share a single compare-and-swap, including the memory routes.
+  async function change(revision: string, persist: (signal: AbortSignal) => Promise<void>, reload = false) {
+    if (snapshot().policyRev !== revision) reject('stale')
+    writing = true
+    rotate()
+    try {
+      const pending = persist(lifetime.signal)
+      if (!reload) saving = pending
+      await pending
+    } catch {
+      reject('storage_failed')
+    } finally {
+      saving = undefined
+      writing = false
+    }
+    if (lifetime.signal.aborted) reject('stale')
+    return policyRev
+  }
+
   async function handle(request: SettingsRequest) {
     const current = snapshot()
     if (request.op === 'read') return current
@@ -133,32 +165,23 @@ export function createSettings(ctx: Host, row: Record<string, unknown>, invalida
 
     // Claim the revision synchronously. Block material collection and cancel
     // existing work before the first await, including a potentially slow reload.
-    writing = true
-    rotate()
-    try {
+    await change(request.policyRev, async signal => {
       if (request.section === 'line') {
         await target!.service.edit(target!.entry, previous => {
-          lifetime.signal.throwIfAborted()
+          signal.throwIfAborted()
           return { ...previous, ...request.value }
         })
       } else {
-        saving = save(paths![request.section], request.value, lifetime.signal)
-        await saving
+        await saveFiles([[paths![request.section], request.value]], signal)
       }
-    } catch {
-      reject('storage_failed')
-    } finally {
-      saving = undefined
-      writing = false
-    }
-    // A successful Loader edit may already have replaced this entire scope.
-    if (lifetime.signal.aborted) reject('stale')
-    config = next
+      config = next
+    }, request.section === 'line')
     return snapshot()
   }
 
   return {
-    ready, snapshot, handle, partition: paths?.partition,
+    ready, snapshot, handle, change, rotate, partition: paths?.partition, memoryRoot: paths?.memory,
+    signal: lifetime.signal,
     async dispose() {
       lifetime.abort()
       rotate()

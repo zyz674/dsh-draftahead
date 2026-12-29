@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { inspectTurns } from '../core/session.ts'
-import type { PredictionRequest, TurnAnchor, TurnRequest } from '../shared/contracts.ts'
+import type { PredictionRequest, SessionMemory, TurnAnchor, TurnRequest } from '../shared/contracts.ts'
 import type { Host, Session } from './dsh.ts'
 import { reject } from './http.ts'
 
@@ -80,9 +80,14 @@ export function createTurns(ctx: Host) {
 
   async function resolve(anchor: Anchor, auto: boolean, signal: AbortSignal, maxTurns: number) {
     const { session } = anchor
-    const { latest, seq, context } = await snapshot(ctx, session, signal, maxTurns)
+    const { latest, seq, context: projection } = await snapshot(ctx, session, signal, maxTurns)
     signal.throwIfAborted()
     if (!current(anchor) || session.seq !== seq || seq < anchor.seq) reject('stale')
+    // Session memory is rebuilt from the bounded, authorized live projection.
+    // It is request-local; neither text nor constraints enter a project file.
+    const context: SessionMemory & typeof projection = {
+      sessionId: session.id, turnId: anchor.turnId, ...projection,
+    }
     if (anchor.phase === 'idle') {
       if (seq !== anchor.seq || latest?.turn !== anchor.turn || latest?.start !== anchor.start) reject('stale')
       if (latest && !latest.ended) reject('unavailable')

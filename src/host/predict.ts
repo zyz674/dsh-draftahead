@@ -8,7 +8,8 @@ import type { Job } from './requests.ts'
 type Terminal = Exclude<PredictionFrame, { type: 'candidate' }>
 
 export function predict(job: Job, key: RequestKey, call: PreparedCall, prompt: { system: string; text: string },
-  limit: number, draft: string | undefined, cache: CacheEntry, isCurrent: () => boolean) {
+  limit: number, draft: string | undefined, cache: CacheEntry, isCurrent: () => boolean,
+  issued: (text: string) => void) {
   const { signal } = job.controller
   signal.throwIfAborted()
   if (!isCurrent()) reject('stale')
@@ -41,6 +42,7 @@ export function predict(job: Job, key: RequestKey, call: PreparedCall, prompt: {
 
   function candidate(text: string) {
     send({ ...key, type: 'candidate', index: texts.length as 0 | 1 | 2, text })
+    issued((draft ?? '') + text)
     texts.push(text)
   }
 

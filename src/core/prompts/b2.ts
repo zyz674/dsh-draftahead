@@ -1,6 +1,6 @@
 import { detectLanguage, type SessionContext } from '../session.ts'
 import { b1Envelope } from './b1.ts'
-import { buildPrompt, safe } from './context.ts'
+import { buildPrompt, safe, type AuthorizedContext } from './context.ts'
 
 const template = `You are NextCue, an inline draft autocomplete engine inside DeepSeek Harness.
 The user is actively typing a message and paused with the cursor at the end of the draft.
@@ -16,7 +16,8 @@ Predict 0 to {{max_candidates}} natural SUFFIX continuations that directly appen
    - Continuation line: \`{"c":"<suffix_only>"}\`
    - Silent: \`{"none":true}\``
 
-export function buildB2(context: SessionContext, draft: string, limit: number, inputTokens = 3500) {
+export function buildB2(context: SessionContext, draft: string, limit: number, inputTokens = 3500,
+  authorized?: AuthorizedContext) {
   if (!/\S/u.test(draft)) return
   const system = template.replaceAll('{{max_candidates}}', String(limit))
   const content = safe(draft)
@@ -25,5 +26,5 @@ export function buildB2(context: SessionContext, draft: string, limit: number, i
 The user paused at the very end of the draft below. Return ONLY the continuation suffix in strict NDJSON.
 <draft>${content}</draft>
 </prediction_request>`
-  return buildPrompt(context, inputTokens, { system, suffix }, b1Envelope(context.language, limit))
+  return buildPrompt(context, inputTokens, { system, suffix }, authorized, b1Envelope(context.language, limit))
 }

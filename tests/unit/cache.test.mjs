@@ -6,7 +6,7 @@ import { delta, fails, fixture, frames, headers, mainModel, ok, provider, stop, 
 test('SHA-256 keys partition the full prediction identity and include the sanitized prompt', () => {
   const identity = {
     dataRoot: 'private/data', profile: 'default', workspaceId: null, sessionId: 's', turnId: 't', anchorSeq: 1,
-    seq: 4, policyRev: 'p', mode: 'draft_continuation', trigger: 'manual', route: mainModel,
+    seq: 4, policyRev: 'p', historySources: ['allowed'], mode: 'draft_continuation', trigger: 'manual', route: mainModel,
     effective: { ...mainModel, reasoningEffort: 'off', maxTokens: 200 }, inputTokens: 3500, limit: 3, turns: 6, timeout: 5000,
   }
   const prompt = { system: 'B2', text: '<draft>[REDACTED_SECRET]</draft>' }

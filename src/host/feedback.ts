@@ -1,0 +1,233 @@
+import { z } from 'zod'
+import { editDiff, learningAllowed } from '../core/memory.ts'
+import { buildB3, parseB3 } from '../core/prompts/b3.ts'
+import { redact } from '../core/redact.ts'
+import type { SessionEvent } from '../core/session.ts'
+import { LIMITS, RequestKeySchema, type FeedbackEvent, type FeedbackRequest, type Outcome,
+  type RequestKey, type SettingsSnapshot } from '../shared/contracts.ts'
+import { digest } from './cache.ts'
+import type { Host, Session } from './dsh.ts'
+import { checkOwner, workspaceId } from './history.ts'
+import { identifier, reject } from './http.ts'
+import type { createMemory } from './memory.ts'
+import { checkBudget, prepare, routeFor } from './models.ts'
+import type { createSettings } from './settings.ts'
+
+export const feedbackSchema = RequestKeySchema.extend({
+  requestId: identifier, viewId: identifier, sessionId: identifier, turnId: identifier, policyRev: identifier,
+  index: z.union([z.literal(0), z.literal(1), z.literal(2)]),
+  action: z.enum(['shown', 'accept', 'partial', 'dismiss', 'ignore']),
+})
+
+type Sample = {
+  key: RequestKey
+  session: Session
+  seq: number
+  workspace: string | null
+  candidates: { hash: string; redacted?: string }[]
+  shown: boolean
+  accepted?: number
+  expires: number
+}
+
+// Aggregate statistics do not confer a learning grant. Only the short-lived
+// association has access to the original six-field key, never the public summary.
+export function createTracker(onOutcome: (sample: Sample, event: FeedbackEvent) => void) {
+  const issued = new Map<string, Sample>()
+  const seen = new Set<string>()
+  let pending = 0
+  const outcomes = { accepted_verbatim: 0, accepted_edited: 0, partial_accepted: 0, dismissed_or_ignored: 0 }
+  const summary = () => ({ pending, outcomes: { ...outcomes } as Readonly<typeof outcomes> }) as const
+
+  function register(key: RequestKey, session: Session, workspace: string | null, learn: boolean) {
+    const sample: Sample = { key, session, workspace, seq: session.seq, candidates: [], shown: false,
+      expires: Date.now() + 600_000 }
+    return (text: string) => {
+      if (!sample.candidates.length) {
+        if (seen.has(key.requestId) || issued.has(key.requestId)) {
+          // Ambiguous replay must not be interpreted against the first candidate.
+          issued.delete(key.requestId)
+          return
+        }
+        for (const [id, stale] of issued) if (stale.expires <= Date.now()) issued.delete(id)
+        if (issued.size >= 256) issued.delete(issued.keys().next().value!)
+        issued.set(key.requestId, sample)
+      }
+      if (issued.get(key.requestId) !== sample) return
+      sample.candidates.push({ hash: digest(text), ...learn && { redacted: redact(text) } })
+    }
+  }
+
+  function finish(sample: Sample, outcome: Outcome, diff?: string) {
+    const { requestId } = sample.key
+    issued.delete(requestId)
+    outcomes[outcome]++
+    pending--
+    onOutcome(sample, { requestId, at: new Date().toISOString(), outcome, ...diff && { redactedDiff: diff } })
+  }
+
+  function report(request: FeedbackRequest, session: Session, workspace: string | null) {
+    const { requestId, action, index } = request
+    const s = issued.get(requestId)
+    if (!s || s.session !== session || s.workspace !== workspace || s.seq !== session.seq ||
+        s.expires <= Date.now() || !s.candidates[index] ||
+        Object.keys(s.key).some(k => s.key[k as keyof RequestKey] !== request[k as keyof RequestKey])) return false
+    if (action === 'shown') {
+      if (s.shown) return false
+      s.shown = true
+      seen.add(requestId)
+      pending++
+      return true
+    }
+    if (!s.shown) return false
+    if (action === 'partial') finish(s, 'partial_accepted')
+    else if (s.accepted !== undefined) return false
+    else if (action === 'accept') s.accepted = index
+    else finish(s, 'dismissed_or_ignored')
+    return true
+  }
+
+  function message(session: Session, event: SessionEvent, workspace: string | null) {
+    if (event.type !== 'user/message' || event.data.source?.kind !== 'user' || !Number.isSafeInteger(event.seq)) return
+    const matches: Sample[] = []
+    for (const s of issued.values()) {
+      if (s.session !== session || event.seq < s.seq) continue
+      issued.delete(s.key.requestId)
+      if (s.accepted !== undefined && s.workspace === workspace && s.expires > Date.now()) matches.push(s)
+    }
+    // One actual message cannot reliably settle two accepted suggestions.
+    if (matches.length !== 1 || !Array.isArray(event.data.content)) return
+    const text = event.data.content.filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text).join('')
+    if (!text.trim()) return
+    const s = matches[0]!
+    const candidate = s.candidates[s.accepted!]!
+    if (candidate.hash === digest(text)) finish(s, 'accepted_verbatim')
+    else finish(s, 'accepted_edited', candidate.redacted && editDiff(candidate.redacted, text))
+  }
+
+  function discard(session?: Session) {
+    for (const [id, sample] of issued) if (!session || session === sample.session) issued.delete(id)
+  }
+  return { register, report, message, summary, discard }
+}
+
+type Task = {
+  kind: 'distillation'
+  session: Session
+  controller: AbortController
+  ready: boolean
+  timer?: ReturnType<typeof setTimeout>
+}
+
+export function createFeedback(ctx: Host, settings: ReturnType<typeof createSettings>,
+  memory: ReturnType<typeof createMemory>, busy: () => boolean) {
+  const tasks = new Map<string, Task>()
+  const running = new WeakSet<Session>()
+
+  function cancel(session?: Session) {
+    for (const [workspace, task] of tasks) {
+      if (session && task.session !== session) continue
+      clearTimeout(task.timer)
+      task.controller.abort()
+      tasks.delete(workspace)
+    }
+  }
+
+  async function distill(task: Task, workspace: string, snapshot: SettingsSnapshot) {
+    const { session, controller } = task
+    const { signal } = controller
+    const { config, policyRev } = snapshot
+    const { privacy, local, line } = config
+    if (!learningAllowed(config) || !privacy.permissions.feedbackToModel ||
+        !(privacy.permissions.projectPreferences || privacy.permissions.globalPreferences)) return
+    const route = routeFor(ctx, session, config)
+    const guard = () => {
+      signal.throwIfAborted()
+      checkOwner(ctx, session, workspace)
+      if (settings.snapshot().policyRev !== policyRev || running.has(session)) reject('stale')
+      checkBudget(local)
+      const current = routeFor(ctx, session, config)
+      if (current.provider !== route.provider || current.model !== route.model) reject('stale')
+    }
+    guard()
+    const batch = await memory.batch(workspace, snapshot)
+    if (!batch) return
+    guard()
+    const custom = line.performance === 'custom' ? local.custom : undefined
+    const { call, inputTokens } = await prepare(ctx, route, privacy, { maxTokens: custom?.outputTokens ?? 800 },
+      custom?.inputTokens ?? 6000, signal)
+    guard()
+    const prompt = buildB3(digest({ ...settings.partition, workspaceId: workspace }), batch.visible, batch.edits, inputTokens)
+    if (!prompt) return
+    let text = ''
+    for await (const chunk of call.stream({
+      ...call.config, system: prompt.system, signal,
+      messages: [{ role: 'user', content: [{ type: 'text', text: prompt.text }] }],
+    })) {
+      guard()
+      if (chunk.type === 'text-delta') {
+        if (typeof chunk.text !== 'string' || text.length + chunk.text.length > 16384) return
+        text += chunk.text
+      } else if (chunk.type === 'finish') {
+        if (chunk.reason?.kind !== 'stop') return
+        // Publishing a policy change invalidates previous predictions. Give a
+        // foreground request priority, even if it started during inference.
+        await memory.publish(workspace, snapshot, signal, () => {
+          guard()
+          if (busy()) reject('stale')
+        }, batch, parseB3(text))
+        return
+      }
+    }
+  }
+
+  function schedule(task: Task, workspace: string, snapshot: SettingsSnapshot) {
+    if (task.controller.signal.aborted || running.has(task.session)) return
+    clearTimeout(task.timer)
+    task.timer = setTimeout(() => {
+      delete task.timer
+      if (running.has(task.session)) return
+      if (busy()) return schedule(task, workspace, snapshot)
+      const { line, local } = snapshot.config
+      const deadline = line.performance === 'custom' ? local.custom.timeoutMs : LIMITS.timeoutMs
+      task.timer = setTimeout(() => cancel(task.session), deadline)
+      void distill(task, workspace, snapshot).catch(() => {}).finally(() => {
+        clearTimeout(task.timer)
+        if (tasks.get(workspace) === task) tasks.delete(workspace)
+      })
+    }, 1000)
+  }
+
+  const tracker = createTracker(({ session, workspace, key }, event) => {
+    const snapshot = settings.snapshot()
+    if (!workspace || snapshot.policyRev !== key.policyRev || !learningAllowed(snapshot.config)) return
+    const old = tasks.get(workspace)
+    if (old) cancel(old.session)
+    const task: Task = { kind: 'distillation', session, controller: new AbortController(), ready: false }
+    tasks.set(workspace, task)
+    void memory.record(session, workspace, key.policyRev, event).then(ready => {
+      if (tasks.get(workspace) !== task) return
+      task.ready = ready && snapshot.config.privacy.permissions.feedbackToModel
+      if (task.ready) schedule(task, workspace, snapshot)
+      else tasks.delete(workspace)
+    }).catch(() => { if (tasks.get(workspace) === task) tasks.delete(workspace) })
+  })
+
+  function event(session: Session, event: SessionEvent) {
+    if (event.type === 'turn/start') running.add(session)
+    if (event.type === 'turn/end') {
+      running.delete(session)
+      for (const [workspace, task] of tasks) {
+        if (task.session === session && task.ready && !task.timer) schedule(task, workspace, settings.snapshot())
+      }
+    }
+    if (event.type === 'user/message' && event.data.source?.kind === 'user') {
+      tracker.message(session, event, workspaceId(ctx, session.id))
+    }
+  }
+  function invalidate(session?: Session) {
+    cancel(session)
+    tracker.discard(session)
+  }
+  return { register: tracker.register, report: tracker.report, summary: tracker.summary, event, invalidate, cancel }
+}

@@ -18,7 +18,12 @@ test('draft permissions are independent, including for manual requests and old k
     assert.equal(response.status, 403)
     await fails(response, 'forbidden')
     if (field === 'draft' || field === 'draftContinuation') {
-      await fails(f.post('predict', await f.draft('足够长的草稿')), 'forbidden')
+      let reads = 0
+      const original = f.session.readEvents
+      f.session.readEvents = (...args) => { reads++; return original(...args) }
+      await fails(f.turn('idle'), 'forbidden')
+      assert.equal(reads, 0)
+      f.session.readEvents = original
     }
     snapshot = await ok(set(true))
   }

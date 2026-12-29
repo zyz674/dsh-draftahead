@@ -9,6 +9,7 @@ type Identity = Omit<ProjectKey, 'workspaceId'> & {
   anchorSeq: number
   seq: number
   policyRev: string
+  historySources: readonly string[]
   mode: PredictionRequest['mode']
   trigger: PredictionRequest['trigger']
   route: ModelRef
@@ -19,14 +20,14 @@ type Identity = Omit<ProjectKey, 'workspaceId'> & {
   timeout: number
 }
 
-function digest(value: unknown) {
+export function digest(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
 }
 
 export function fingerprint(identity: Identity, prompt: { system: string; text: string }, draft?: string) {
   // The prompt is already redacted. Different originals may mask to the same prompt
   // but require different overlap removal. Keep neither original nor intermediate keys.
-  return digest(['nextcue-b1-b2-v1', identity, digest(prompt), draft === undefined ? null : digest(draft)])
+  return digest(['nextcue-b1-b2-v2', identity, digest(prompt), draft === undefined ? null : digest(draft)])
 }
 
 type Entries = Map<string, readonly string[]>

@@ -11,6 +11,22 @@ export type Session = {
   readEvents(from: number, toExclusive: number): Promise<readonly SessionEvent[]>
 }
 
+// 00 §3.1, dsh-session-persistence 0.4.0-rc.1. No mutating handle methods.
+export type Persistence = {
+  list(options?: { signal: AbortSignal }): Promise<readonly {
+    header: { id: string; isSeeded?: boolean }
+    eventCount?: number
+    formatStatus?: 'current' | 'migration-required'
+  }[]>
+  open(id: string, access: 'read', options: { signal: AbortSignal }): Promise<{
+    id: string
+    access: 'read'
+    inheritedEventCount: number
+    read(offset: number, length: number, options: { signal: AbortSignal }): Promise<{ events: readonly SessionEvent[] }>
+    close(): Promise<void>
+  }>
+}
+
 export type ModelInfo = {
   provider: string
   id: string
@@ -38,6 +54,8 @@ export type Host = {
   fiber: { entry?: object }
   profileContext?: { home: string; name: string }
   workspaceRegistry?: { resolveBySession(id: string): { id: string } | undefined }
+  sessionPersistence?: Persistence
+  get(name: 'sessionPersistence'): Persistence | undefined
   get(name: 'workspaceRegistry'): Host['workspaceRegistry']
   get(name: 'profileContext'): Host['profileContext']
   get(name: 'configEditor'): ConfigEditor | undefined

@@ -1,5 +1,5 @@
 import type { SessionContext } from '../session.ts'
-import { buildPrompt } from './context.ts'
+import { buildPrompt, type AuthorizedContext } from './context.ts'
 
 const template = `You are NextCue, an invisible next-message input predictor inside DeepSeek Harness (an AI coding & workflow agent).
 Your job is to predict 0 to {{max_candidates}} genuinely distinct, concise next messages that the USER is most likely to type and send next.
@@ -34,7 +34,7 @@ Predict 0 to ${limit} distinct next messages in strict NDJSON.
   return { system, suffix }
 }
 
-export function buildB1(context: SessionContext, limit: number, inputTokens = 3500) {
+export function buildB1(context: SessionContext, limit: number, inputTokens = 3500, authorized?: AuthorizedContext) {
   if (!context.recentTurns.length) return
-  return buildPrompt(context, inputTokens, b1Envelope(context.language, limit))
+  return buildPrompt(context, inputTokens, b1Envelope(context.language, limit), authorized)
 }

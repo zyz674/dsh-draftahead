@@ -5,9 +5,9 @@ import test from 'node:test'
 import { ConfigSchema, DEFAULT_CONFIG, PATHS } from '../../src/shared/contracts.ts'
 import { fails, fixture, headers, ok, provider } from './fixture.mjs'
 
-test('four exact buffered POSTs recheck Host/Origin through the internal bridge, no-store even on rejection', async t => {
+test('six exact buffered POSTs recheck Host/Origin through the internal bridge, no-store even on rejection', async t => {
   const f = await fixture(t)
-  assert.deepEqual([...f.routes.keys()].sort(), [PATHS.models, PATHS.predict, PATHS.settings, PATHS.turn])
+  assert.deepEqual([...f.routes.keys()].sort(), [PATHS.feedback, PATHS.memory, PATHS.models, PATHS.predict, PATHS.settings, PATHS.turn])
   for (const route of f.routes.values()) {
     assert.deepEqual(route.methods, ['POST'])
     assert.equal(route.requestBody, 'buffered')
@@ -19,7 +19,9 @@ test('four exact buffered POSTs recheck Host/Origin through the internal bridge,
     { ...headers, origin: 'file://localhost:4010' }, { ...headers, origin: 'http://localhost:4010/path' },
     { ...headers, 'sec-fetch-site': 'cross-site' },
   ]) {
-    await fails(f.post('settings', { op: 'read' }, { headers: invalid }), 'forbidden')
+    for (const endpoint of ['settings', 'memory', 'feedback']) {
+      await fails(f.post(endpoint, { op: 'read' }, { headers: invalid }), 'forbidden')
+    }
   }
   await ok(f.post('settings', { op: 'read' }, { headers: {
     host: '[::1]:443', origin: 'https://[::1]', 'content-type': 'application/json; charset=utf-8',
@@ -135,5 +137,5 @@ test('a successful line edit that remounts the Loader scope requires a fresh sna
   assert.notEqual(reloaded.policyRev, snapshot.policyRev)
   assert.equal(reloaded.config.line.nextMessage, false)
   await fails(f.turn('running'), 'forbidden')
-  await ok(f.turn('idle'))
+  await fails(f.turn('idle'), 'forbidden')
 })

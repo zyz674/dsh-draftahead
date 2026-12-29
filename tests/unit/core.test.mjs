@@ -23,7 +23,7 @@ test('shared constants keep their identity and bundle alone without a runtime de
 test('redact all five secret classes before clipping, including multiline and incomplete keys', () => {
   const secrets = [
     'sk-example', 'sk-ant-api03-abc', 'sk-proj-123', 'AIzaSy_example', 'ghp_abc', 'github_pat_12_ab', 'AKIAEXAMPLE123',
-    'Authorization: Bearer secret.abc.def', 'aUtHoRiZAtIoN: bearer token', 'Cookie: session=abc; sid=xyz',
+    'Authorization: Bearer secret.abc.def', 'aUtHoRiZAtIoN: bearer token', 'Bearer secret.abc.def', 'Cookie: session=abc; sid=xyz',
     '-----BEGIN PRIVATE KEY-----\nvery\nprivate\n-----END PRIVATE KEY-----',
     '-----BEGIN OPENSSH PRIVATE KEY-----\ntext\n-----END OPENSSH PRIVATE KEY-----',
     '-----BEGIN RSA PRIVATE KEY-----\npartial',

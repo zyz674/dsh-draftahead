@@ -60,5 +60,5 @@ export function createRequests() {
     }
   }
 
-  return { run, cancel }
+  return { run, cancel, busy: () => jobs.size > 0 }
 }

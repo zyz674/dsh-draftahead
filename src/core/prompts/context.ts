@@ -2,7 +2,7 @@ import type { SessionContext } from '../session.ts'
 import { redact } from '../redact.ts'
 
 // Local estimate including fixed prompt text and markup, never used for billing.
-function estimate(text: string): number {
+export function estimate(text: string): number {
   return Math.ceil(text.replace(/[^\x00-\x7f]/g, 'xxxxxx').length / 3)
 }
 
@@ -16,16 +16,24 @@ function section(tag: string, lines: string[]): string {
 
 type Envelope = { system: string; suffix: string }
 
-export function buildPrompt(context: SessionContext, inputTokens: number, { system, suffix }: Envelope, baseline?: Envelope) {
+// Only the Host can supply this projection. Never spread a request or an event into it.
+export type AuthorizedContext = { project?: string[]; global?: string[]; history?: string[] }
+
+export function buildPrompt(context: SessionContext, inputTokens: number, { system, suffix }: Envelope,
+  authorized: AuthorizedContext = {}, baseline?: Envelope) {
   const constraints = section('explicit_constraints', context.constraints.map(safe))
   const progress: string[] = []
   const recent: string[] = []
+  const project: string[] = []
+  const global: string[] = []
+  const history: string[] = []
   const render = () => [
-    '<session_context>',
-    [constraints, section('task_state_summary', progress), section('recent_conversation', recent)]
-      .filter(Boolean).join('\n\n'),
-    '</session_context>',
-  ].join('\n') + '\n\n'
+    section('session_context', [[constraints, section('task_state_summary', progress),
+      section('recent_conversation', recent), section('authorized_history', history)].filter(Boolean).join('\n\n')]),
+    section('authorized_preferences', [
+      section('project_preferences', project), section('global_style', global),
+    ].filter(Boolean)),
+  ].filter(Boolean).join('\n\n') + '\n\n'
 
   // Reserve the same space as B1 for short drafts, even when clipping a long reply.
   // A larger draft consumes optional history first. Never trim the draft or constraints.
@@ -54,6 +62,15 @@ export function buildPrompt(context: SessionContext, inputTokens: number, { syst
     if (estimate(render()) > budget) {
       progress.shift()
       break
+    }
+  }
+  // Optional material may never displace explicit constraints or current task state.
+  for (const [items, target] of [
+    [authorized.project, project], [authorized.global, global], [authorized.history, history],
+  ] as const) {
+    for (const item of items ?? []) {
+      target.push(safe(item))
+      if (estimate(render()) > budget) target.pop()
     }
   }
   const text = render() + suffix

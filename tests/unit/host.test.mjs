@@ -6,8 +6,11 @@ import { delta, fails, fixture, frames, mainModel, ok, provider, stop, suggestio
 test('manual-only and idle anchors cannot trigger automatic prediction, unauthorized drafts do not dispatch', async t => {
   const f = await fixture(t)
   await f.authorize()
+  await fails(f.turn('idle'), 'forbidden')
+  await f.enableDraft()
   const idle = await ok(f.turn('idle'))
   await fails(f.post('predict', f.input(idle)), 'forbidden')
+  await f.authorize({ permissions: { ...(await f.read()).config.privacy.permissions, draft: false } })
   await fails(f.post('predict', { ...f.input(idle), mode: 'draft_continuation', draft: 'draft' }), 'forbidden')
   await fails(f.turn('latest_completed'), 'unavailable')
   const input = await f.manual()
@@ -21,7 +24,7 @@ test('manual-only and idle anchors cannot trigger automatic prediction, unauthor
 
 test('automatic prediction requires live start and same completed turn and atomically claims across windows', async t => {
   const f = await fixture(t)
-  await f.authorize()
+  await f.enableDraft()
   f.start()
   await fails(f.turn('idle'), 'unavailable')
   await fails(f.turn('latest_completed'), 'unavailable')
