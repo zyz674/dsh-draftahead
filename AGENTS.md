@@ -1,4 +1,4 @@
-# AGENTS.md — NextCue（`dsh-nextcue`）双 Agent 协同研发宪法
+# AGENTS.md — DraftAhead（`dsh-draftahead`）双 Agent 协同研发宪法
 
 > 本文件同时约束 **Codex** 与 **Antigravity**。任何新会话在开展工作前，必须先完整阅读本文件、[prd.md](prd.md) 以及最新的阶段交接文档 `docs/handoff/`。
 
@@ -8,11 +8,11 @@
 
 | 项目 | 锁定值 |
 | --- | --- |
-| 产品名称 | `NextCue` |
-| 中文名称 | `NextCue · 智能输入预测` |
+| 产品名称 | `DraftAhead` |
+| 中文名称 | `DraftAhead · 智能输入预测` |
 | 产品类型 | DeepSeek Harness 原生扩展插件 |
-| GitHub 仓库名 | `dsh-nextcue` |
-| npm 包名 | `dsh-nextcue` |
+| GitHub 仓库名 | `dsh-draftahead` |
+| npm 包名 | `dsh-draftahead` |
 | 开源协议 | `MIT` |
 | 上架路径 | GitHub + GitHub Releases + npm + PR 至 `awesome-dsh-plugin`（供 `dsh-market` 自动同步，**不要**向 `dsh-market` 仓库提收录 PR） |
 

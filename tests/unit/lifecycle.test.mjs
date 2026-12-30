@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import * as plugin from 'dsh-nextcue'
+import * as plugin from 'dsh-draftahead'
 import { PATHS } from '../../src/shared/constants.ts'
 import { fails, fixture, forever, frames, ok, request, stop, suggestion } from './fixture.mjs'
 

@@ -3,7 +3,7 @@
 // Lexical root replacement observer, 5-layer IME & trigger-menu yield, first-paint /feedback('shown'),
 // and non-blocking route / budget_paused status notice bar with window-focus recovery.
 import React from './react.ts'
-import type { NextCueClientApi } from './api.ts'
+import type { DraftAheadClientApi } from './api.ts'
 import type {
   LocaleTranslate,
   ObservableSnapshot,
@@ -23,7 +23,7 @@ import {
   type ImeTrackerState,
 } from './keymap.ts'
 import { NextMessageOverlayController } from './overlay-controller.ts'
-import type { NextCueClientStore } from './store.ts'
+import type { DraftAheadClientStore } from './store.ts'
 
 export type OverlayInjectedProps = OverlayStandardProps & {
   readonly triggerMenu: ObservableSnapshot<TriggerMenuState> | null
@@ -85,11 +85,11 @@ function measureGhostForState(
 }
 
 export function createOverlayView(
-  api: NextCueClientApi,
-  store: NextCueClientStore,
+  api: DraftAheadClientApi,
+  store: DraftAheadClientStore,
   fallbackTranslator?: LocaleTranslate,
 ) {
-  return function NextCueOverlayView(props: OverlayInjectedProps) {
+  return function DraftAheadOverlayView(props: OverlayInjectedProps) {
     const { sessionId, useSession, useInput, inputActions, triggerMenu } = props
     const t = props.t ?? fallbackTranslator ?? createFallbackTranslator()
 
@@ -569,10 +569,10 @@ export function createOverlayView(
         : 0
 
     return (
-      <div ref={overlayRef} className="nextcue-overlay-root" data-nextcue-overlay="true">
+      <div ref={overlayRef} className="draftahead-overlay-root" data-draftahead-overlay="true">
         {isGhostPainted && activePreview && selectedCandidate && geometry && (
           <div
-            className="nextcue-ghost-clip"
+            className="draftahead-ghost-clip"
             aria-hidden="true"
             style={{
               top: `${geometry.clipTop}px`,
@@ -582,9 +582,9 @@ export function createOverlayView(
             }}
           >
             <div
-              className="nextcue-ghost-text"
-              data-nextcue-empty-ghost={geometry.mode === 'empty' ? 'true' : undefined}
-              data-nextcue-draft-ghost={geometry.mode === 'draft' ? 'true' : undefined}
+              className="draftahead-ghost-text"
+              data-draftahead-empty-ghost={geometry.mode === 'empty' ? 'true' : undefined}
+              data-draftahead-draft-ghost={geometry.mode === 'draft' ? 'true' : undefined}
               aria-hidden="true"
               style={{
                 top: `${geometry.textTop}px`,
@@ -610,7 +610,7 @@ export function createOverlayView(
         )}
 
         {isGhostPainted && geometry && activePreview && activePreview.candidates.length > 1 && (
-          <div className="nextcue-multi-badge" aria-hidden="true">
+          <div className="draftahead-multi-badge" aria-hidden="true">
             {t('overlay.hint.multi', {
               current: selectedPos || 1,
               total: activePreview.candidates.length,
@@ -619,7 +619,7 @@ export function createOverlayView(
         )}
 
         {notice && (
-          <div className="nextcue-status-bar" role="status" aria-live="polite" data-nextcue-status={notice.code}>
+          <div className="draftahead-status-bar" role="status" aria-live="polite" data-draftahead-status={notice.code}>
             <span>
               {notice.code === 'budget_paused'
                 ? t('overlay.notice.budget_paused')
@@ -630,7 +630,7 @@ export function createOverlayView(
             </span>
             <button
               type="button"
-              className="nextcue-status-dismiss"
+              className="draftahead-status-dismiss"
               onMouseDown={e => e.preventDefault()}
               onClick={() => controller.dismissStatusNotice()}
             >

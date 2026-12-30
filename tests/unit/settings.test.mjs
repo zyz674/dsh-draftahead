@@ -116,7 +116,7 @@ test('strict mode across all routes permits redacted current context and local c
   await f.dispose()
   assert.equal(f.state.calls.length, 1)
   assert.doesNotMatch(JSON.stringify(f.state.calls), /private-draft|sk-private|authorized_preferences|authorized_history/)
-  await assert.rejects(readFile(join(f.home, 'data', 'dsh-nextcue', 'default', 'memory', 'projects', 'owned.json')),
+  await assert.rejects(readFile(join(f.home, 'data', 'dsh-draftahead', 'default', 'memory', 'projects', 'owned.json')),
     { code: 'ENOENT' })
 })
 
@@ -140,8 +140,8 @@ test('default disabled, settings write one section at a time, CAS and independen
   assert.ok(!('privacy' in f.row || 'local' in f.row))
   assert.notEqual(on.policyRev, consent.policyRev)
   const final = await ok(f.write(on, 'local', { learningPaused: true }))
-  const localFile = join(f.home, 'config', 'dsh-nextcue', 'default', 'local.json')
-  const privacyFile = join(f.home, 'data', 'dsh-nextcue', 'default', 'privacy.json')
+  const localFile = join(f.home, 'config', 'dsh-draftahead', 'default', 'local.json')
+  const privacyFile = join(f.home, 'data', 'dsh-draftahead', 'default', 'privacy.json')
   assert.deepEqual(JSON.parse(await readFile(localFile)), final.config.local)
   assert.deepEqual(JSON.parse(await readFile(privacyFile)), final.config.privacy)
   await f.dispose()

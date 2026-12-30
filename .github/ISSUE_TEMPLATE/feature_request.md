@@ -1,6 +1,6 @@
 ---
 name: Feature Request / 功能建议
-about: Suggest an improvement or new capability for NextCue (dsh-nextcue)
+about: Suggest an improvement or new capability for DraftAhead (dsh-draftahead)
 title: "[Feature] "
 labels: enhancement
 assignees: ""
@@ -12,7 +12,7 @@ assignees: ""
 
 ### Problem or Use Case / 使用场景与痛点
 
-Describe the workflow problem you are encountering in DeepSeek Harness and why existing NextCue settings do not cover it.
+Describe the workflow problem you are encountering in DeepSeek Harness and why existing DraftAhead settings do not cover it.
 
 ### Proposed Solution / 期望方案
 
@@ -25,7 +25,7 @@ Describe the behavior, interaction, or setting you would like to see.
 
 ### Safety & Privacy Alignment / 安全与隐私边界确认
 
-NextCue follows strict engineering boundaries (never auto-sends messages or invokes tools, explicit conversation constraints always override learned preferences, local secret redaction, zero developer relay/telemetry, honest `Unknown` cost reporting).
+DraftAhead follows strict engineering boundaries (never auto-sends messages or invokes tools, explicit conversation constraints always override learned preferences, local secret redaction, zero developer relay/telemetry, honest `Unknown` cost reporting).
 
 - Does this proposal preserve all of the above safety and privacy boundaries? (`Yes` / `Needs discussion`)
 

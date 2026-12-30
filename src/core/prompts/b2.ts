@@ -2,7 +2,7 @@ import { detectLanguage, type SessionContext } from '../session.ts'
 import { b1Envelope } from './b1.ts'
 import { buildPrompt, safe, type AuthorizedContext } from './context.ts'
 
-const template = `You are NextCue, an inline draft autocomplete engine inside DeepSeek Harness.
+const template = `You are DraftAhead, an inline draft autocomplete engine inside DeepSeek Harness.
 The user is actively typing a message and paused with the cursor at the end of the draft.
 Predict 0 to {{max_candidates}} natural SUFFIX continuations that directly append after the exact end of \`<draft>\`.
 

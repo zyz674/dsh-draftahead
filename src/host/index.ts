@@ -4,7 +4,7 @@ import { learningAllowed } from '../core/memory.ts'
 import { requiresReview } from '../core/session.ts'
 import { countEffectiveGraphemes } from '../shared/chunker.ts'
 import { LIMITS, PATHS } from '../shared/constants.ts'
-import { PredictionRequestSchema, TurnRequestSchema, type NextCueConfig } from '../shared/contracts.ts'
+import { PredictionRequestSchema, TurnRequestSchema, type DraftAheadConfig } from '../shared/contracts.ts'
 import { createCache, fingerprint } from './cache.ts'
 import type { Host, Session } from './dsh.ts'
 import { createFeedback, feedbackSchema } from './feedback.ts'
@@ -18,9 +18,9 @@ import { createSettings, settingsSchema } from './settings.ts'
 import { createStats, statsSchema } from './stats.ts'
 import { createTurns } from './turns.ts'
 
-export const name = 'dsh-nextcue'
+export const name = 'dsh-draftahead'
 
-function parameters({ line, local }: NextCueConfig) {
+function parameters({ line, local }: DraftAheadConfig) {
   const custom = line.performance === 'custom' ? local.custom : undefined
   const fast = line.performance === 'fast'
   const quality = line.performance === 'quality'

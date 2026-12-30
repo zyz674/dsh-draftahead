@@ -1,16 +1,16 @@
 {
-  "name": "dsh-nextcue",
+  "name": "dsh-draftahead",
   "version": "1.0.0",
-  "description": "NextCue · 智能输入预测",
+  "description": "DraftAhead · 智能输入预测",
   "author": "zyz674",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/zyz674/dsh-nextcue.git"
+    "url": "https://github.com/zyz674/dsh-draftahead.git"
   },
-  "homepage": "https://github.com/zyz674/dsh-nextcue#readme",
+  "homepage": "https://github.com/zyz674/dsh-draftahead#readme",
   "bugs": {
-    "url": "https://github.com/zyz674/dsh-nextcue/issues"
+    "url": "https://github.com/zyz674/dsh-draftahead/issues"
   },
   "keywords": [
     "dsh-plugin",
@@ -18,7 +18,7 @@
     "harness",
     "dsh",
     "cordis",
-    "nextcue",
+    "draftahead",
     "autocomplete",
     "input-prediction"
   ],

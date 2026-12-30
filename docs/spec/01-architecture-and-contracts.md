@@ -1,6 +1,6 @@
-# NextCue · 架构与通信契约
+# DraftAhead · 架构与通信契约
 
-**Step 3 交叉评审定稿（共享契约已最终冻结，Codex 可接棒进入 Phase 1 开发）。** [Static] 基线是官方 `dsh-v0.4.0-rc.1`（`a27af8b2726eccfcbdbffc1c79b5100248bb81bc`），首测用该版本的 Web UI。[Unverified] 尚无真实 DSH 运行证据。以下用「宿主」指 [接口规格 00](00-dsh-interface-spec.md) 核实的接口，用「约定」指 NextCue 计划实现的行为。
+**Step 3 交叉评审定稿（共享契约已最终冻结，Codex 可接棒进入 Phase 1 开发）。** [Static] 基线是官方 `dsh-v0.4.0-rc.1`（`a27af8b2726eccfcbdbffc1c79b5100248bb81bc`），首测用该版本的 Web UI。[Unverified] 尚无真实 DSH 运行证据。以下用「宿主」指 [接口规格 00](00-dsh-interface-spec.md) 核实的接口，用「约定」指 DraftAhead 计划实现的行为。
 
 [PRD](../../prd.md) 定义产品行为，[运行期 Prompt](../prompts/02-runtime-llm-prompts.md) 定义模型输入输出，[共享契约](../../src/shared/contracts.ts) 定义插件自己的字段和校验结构。本阶段两个 `apply` 仍为空（尚未开始 Phase 1 业务实现）。下文路由、授权、事件处理、交互、镜像层、设置页和存储均为已冻结设计。
 
@@ -18,10 +18,10 @@
 
 | 文件或计划目录 | 职责与边界 |
 | --- | --- |
-| [package.json](../../package.json)、[cordis.patch.yml](../../cordis.patch.yml) | MIT、`type: "module"`。`dsh.bundle.patch` 指向包内补丁，顶层数组用一次 `insert` 插入 `id: nextcue`、`name: dsh-nextcue`。`dsh.client.platform: "web"`。补丁行 id 用于定位，模块 id 用包名。 |
+| [package.json](../../package.json)、[cordis.patch.yml](../../cordis.patch.yml) | MIT、`type: "module"`。`dsh.bundle.patch` 指向包内补丁，顶层数组用一次 `insert` 插入 `id: draftahead`、`name: dsh-draftahead`。`dsh.client.platform: "web"`。补丁行 id 用于定位，模块 id 用包名。 |
 | [build.mjs](../../build.mjs)、[tsconfig.json](../../tsconfig.json) | esbuild 按 `exports` 路径打两份包。TypeScript 严格检查，`tsc` 不发射 JS。 |
 | [src/host/index.ts](../../src/host/index.ts) | 包根 `.` → `dist/host.js`，Node ESM。后续在 `apply(ctx, config)` 内接入会话、路由、模型、授权和持久化。 |
-| [src/client/index.ts](../../src/client/index.ts) | `./client` → `dist/client.js`。浏览器脚本执行 `window.__ModuleLoader__.load({ id: "dsh-nextcue", factory })`。esbuild 的 CommonJS 代码位于 `factory(require)` 内，banner 显式声明 `const module = { exports: {} };` 与 `const exports = module.exports;` 防御 CJS 辅助写法，并返回 `module.exports`。配置显式锁定 `jsx: 'transform'` 与 `external: ['react']`，确保后续所有 `.tsx` 编译为 `React.createElement` 且仅依赖宿主 `require("react")`，绝不引入 `react/jsx-runtime` 或打包第二份 React（`.tsx` 文件须显式 `import React from 'react'`）。普通 ESM 不能完成登记。 |
+| [src/client/index.ts](../../src/client/index.ts) | `./client` → `dist/client.js`。浏览器脚本执行 `window.__ModuleLoader__.load({ id: "dsh-draftahead", factory })`。esbuild 的 CommonJS 代码位于 `factory(require)` 内，banner 显式声明 `const module = { exports: {} };` 与 `const exports = module.exports;` 防御 CJS 辅助写法，并返回 `module.exports`。配置显式锁定 `jsx: 'transform'` 与 `external: ['react']`，确保后续所有 `.tsx` 编译为 `React.createElement` 且仅依赖宿主 `require("react")`，绝不引入 `react/jsx-runtime` 或打包第二份 React（`.tsx` 文件须显式 `import React from 'react'`）。普通 ESM 不能完成登记。 |
 | `src/shared/`、后续 `src/core/` | 共享类型、Zod Schema 和常量。后续纯逻辑包括脱敏、Prompt、流解析、切分与记账，不依赖 DOM 或会话写操作。只在需要时打入对应产物。 |
 | [tests/scaffold.test.mjs](../../tests/scaffold.test.mjs)、后续 `tests/unit/`、`tests/eval/` | 先用 Node 测试加载器与契约结构，再分别补纯逻辑、模拟集成和离线 Eval。 |
 
@@ -36,7 +36,7 @@
 
 宿主按 profile 应用补丁。需要服务的作用域用 Cordis `inject` 或 `ctx.inject`，区别于描述包依赖的 `dsh.client.inject`。Host 注册连接路由，Client 挂载会话槽和设置槽。保留 Cordis 对 `ctx.on`、槽和路由的注销链，异步 disposer 由所属作用域回收，不能重复登记或重复释放。
 
-额外监听、编辑器根节点绑定、观察器（`MutationObserver` / `ResizeObserver`）、计时器、请求控制器、rAF 句柄、临时样式和订阅统一归属 `ctx.effect(setup)`，返回清理函数。React 视图卸载也释放本视图资源。重载、禁用、依赖消失或卸载时先作废代次、停止新请求，再 abort、清定时器、撤销订阅与 UI、清内存。重挂从 Idle 开始。NextCue 总开关关闭时仍保留设置入口供用户开启，且输入框侧彻底撤销键盘与观察器拦截；DSH 禁用整包时连同设置入口一起撤销。持久记录的主动清除与运行期零残留分开验收。
+额外监听、编辑器根节点绑定、观察器（`MutationObserver` / `ResizeObserver`）、计时器、请求控制器、rAF 句柄、临时样式和订阅统一归属 `ctx.effect(setup)`，返回清理函数。React 视图卸载也释放本视图资源。重载、禁用、依赖消失或卸载时先作废代次、停止新请求，再 abort、清定时器、撤销订阅与 UI、清内存。重挂从 Idle 开始。DraftAhead 总开关关闭时仍保留设置入口供用户开启，且输入框侧彻底撤销键盘与观察器拦截；DSH 禁用整包时连同设置入口一起撤销。持久记录的主动清除与运行期零残留分开验收。
 
 ## 2. 通信与信任链
 
@@ -44,15 +44,15 @@
 
 全部自定义入口使用 `ctx.connection.fetch.register`，`methods` 仅 POST，`path` 为下表精确绝对路径，`requestBody` 选有界 `buffered`。入站为小型 JSON，禁用无总量上限的 `streaming` 入站。出站预测由 `fetch(request)` 返回流式 `Response`，`Content-Type: application/x-ndjson`，其余为 JSON。响应禁止缓存。统一入口可复用宿主的 owner 校验和取消语义。当前不再开 RPC 副本。若将来改用 `ctx.connection.rpc.handle`，须显式检查 `peer.principal.kind === 'owner'` 和 endpoint 白名单。
 
-| 精确 POST 路径（NextCue 自定义） | `NextCueApi` 请求 → 成功响应 | 约束 |
+| 精确 POST 路径（DraftAhead 自定义） | `DraftAheadApi` 请求 → 成功响应 | 约束 |
 | --- | --- | --- |
-| `/api/dsh-nextcue/v1/turn` | `TurnRequest` → `TurnAnchor` | 只返回关联标识，无会话文本。分 `running`（活轮次整句锚点）、`idle`（草稿快照）与 `latest_completed`（空框手动专用最近完成轮次锚点）。 |
-| `/api/dsh-nextcue/v1/predict` | `PredictionRequest` → 逐行 `PredictionFrame` | 同一请求只走一条预测流。客户端不能指定 Prompt、模型、工具、价格或授权。 |
-| `/api/dsh-nextcue/v1/settings` | `SettingsRequest` → `SettingsSnapshot` | 读投影，写入只接受 `line / local / privacy` 之一及当前 `policyRev`。 |
-| `/api/dsh-nextcue/v1/models` | 可选 `sessionId` → `{ current: ModelChoice \| null; choices: ModelChoice[] }` | 返回只读 `provider / model / label? / reasoningOff`，不返回密钥、请求头或凭据。无可核实当前值或未传 `sessionId` 时 `current` 为 `null`。 |
-| `/api/dsh-nextcue/v1/memory` | `MemoryRequest` → `MemorySnapshot` | 查看、编辑、开关、删除、按域或全部清除、更新历史白名单。项目由 Host 解析；项目域额外返回当前工作区可选历史会话只读摘要 `availableHistorySessions`（`{ id, title?, updatedAt? }`，严禁含正文）。禁止客户端写入证据和授权性质。 |
-| `/api/dsh-nextcue/v1/feedback` | `FeedbackRequest` → `{ recorded }` | 仅上报已展示候选的索引和动作，绑定原请求，不传原文。无隐式学习授权。 |
-| `/api/dsh-nextcue/v1/stats` | `{ op: 'read' \| 'clear' }` → `Statistics` | 日、月统计。清除可重建统计不得重置有效预算账本。 |
+| `/api/dsh-draftahead/v1/turn` | `TurnRequest` → `TurnAnchor` | 只返回关联标识，无会话文本。分 `running`（活轮次整句锚点）、`idle`（草稿快照）与 `latest_completed`（空框手动专用最近完成轮次锚点）。 |
+| `/api/dsh-draftahead/v1/predict` | `PredictionRequest` → 逐行 `PredictionFrame` | 同一请求只走一条预测流。客户端不能指定 Prompt、模型、工具、价格或授权。 |
+| `/api/dsh-draftahead/v1/settings` | `SettingsRequest` → `SettingsSnapshot` | 读投影，写入只接受 `line / local / privacy` 之一及当前 `policyRev`。 |
+| `/api/dsh-draftahead/v1/models` | 可选 `sessionId` → `{ current: ModelChoice \| null; choices: ModelChoice[] }` | 返回只读 `provider / model / label? / reasoningOff`，不返回密钥、请求头或凭据。无可核实当前值或未传 `sessionId` 时 `current` 为 `null`。 |
+| `/api/dsh-draftahead/v1/memory` | `MemoryRequest` → `MemorySnapshot` | 查看、编辑、开关、删除、按域或全部清除、更新历史白名单。项目由 Host 解析；项目域额外返回当前工作区可选历史会话只读摘要 `availableHistorySessions`（`{ id, title?, updatedAt? }`，严禁含正文）。禁止客户端写入证据和授权性质。 |
+| `/api/dsh-draftahead/v1/feedback` | `FeedbackRequest` → `{ recorded }` | 仅上报已展示候选的索引和动作，绑定原请求，不传原文。无隐式学习授权。 |
+| `/api/dsh-draftahead/v1/stats` | `{ op: 'read' \| 'clear' }` → `Statistics` | 日、月统计。清除可重建统计不得重置有效预算账本。 |
 
 Web 用同源 Fetch，带 `signal` 逐块读取 `response.body`。插件在开流前拒绝时使用非 2xx 和 `ApiFailure`（经 `ApiFailureSchema` 约束），开流后使用 `PredictionFrame(error)` 终帧。其中 `provider_unauthorized` 与 `reasoning_unconfirmed` **强制携带最小只读路由上下文 `route: ModelRef`（仅 `{ provider, model }`）**，其余错误码严禁附带多余字段。宿主准入错误不保证符合插件 JSON 形状，客户端只看状态并静默退出，不展示响应原文。`AsyncIterable` 表示解码后的帧序列。
 
@@ -74,7 +74,7 @@ Web 用同源 Fetch，带 `signal` 逐块读取 `response.body`。插件在开�
 
 **自动整句预测（`trigger: 'completed'`）必须同时满足四项**：同一视图观察到 `running: true → false`，同轮 `turn/end` 的 `event.data.reason.kind === 'completed'`，该轮有未中断的 `assistant/message` 最终公开文本，输入框仍空且处于可编辑 `plain` 无 claim 状态。执行顺序如下：
 
-1. 总开关、整句开关和必要上下文权限均开启，视图观察到运行态时才请求一次 `turn(phase='running')`。Host 用快照核实最新未闭合的 `turn/start`，按活跃会话实例、`data.turn` 和起始 `event.seq` 关联本轮，返回短期不透明 `turnId`。它是 NextCue 自有标识，不能假设 Client 有同名宿主字段。锚点只对原视图、会话和版本有效。
+1. 总开关、整句开关和必要上下文权限均开启，视图观察到运行态时才请求一次 `turn(phase='running')`。Host 用快照核实最新未闭合的 `turn/start`，按活跃会话实例、`data.turn` 和起始 `event.seq` 关联本轮，返回短期不透明 `turnId`。它是 DraftAhead 自有标识，不能假设 Client 有同名宿主字段。锚点只对原视图、会话和版本有效。
 2. 同一视图转为空闲后，只有已拿到本轮 `phase='running'` 锚点且可编辑空框才允许自动请求。晚于下降沿的锚点作废。Host 重新读取本轮，核对成功结束、未中断回复和没有后继轮。找不到对应开始、日志尚未收齐或顺序模糊时静默，不能倒查「最近成功轮」补位。代价是极短轮次可能漏报，换取零误触。
 3. Host 在发起模型调用前按活跃会话实例与轮次原子去重自动触发，跨窗口也最多一次。初挂 idle、历史回放、切视图、取消、失败、阻塞、截断、中断、仅 `step/end`、仅工具或无公开回复均不补发。窗口切换及活动实例释放后原锚点失效。
 4. **手动空框触发（`mode: 'next_message', trigger: 'manual'`）的放宽与安全边界（Step 3 定稿）**：
@@ -183,21 +183,21 @@ Host 先过滤元话术与近重复，续写按「草稿最长后缀 = 候选最
 | 唯一来源 | 保存内容与写入规则 |
 | --- | --- |
 | Loader 行 `line` | 非敏感总开关、整句/续写、延迟、候选上限、模型标识与性能模式。活动条目存在时用 `ctx.get('configEditor')` 的 `edit(entry, (current, inherited) => nextConfig)`，只改自身字段并保留其他键。缺服务设 `canEditLine: false`，写失败不得显示成功，不手改整份 profile。 |
-| `config/dsh-nextcue/<profile>/` | `local` 的自定义性能参数、分平台快捷键、暂停学习、卡片上限、预算与提醒。 |
-| `data/dsh-nextcue/<profile>/` | `privacy` 的模式、逐项授权、获准 provider 与已许可模型映射，全局卡片，按 WorkspaceId 隔离的历史授权 ID、项目卡片和脱敏反馈，影响限额的持久账本。 |
-| `state/dsh-nextcue/<profile>/` | 可重建的统计索引和汇总。清除时记录统计起点，不能从旧账本恢复已清除的展示记录。 |
+| `config/dsh-draftahead/<profile>/` | `local` 的自定义性能参数、分平台快捷键、暂停学习、卡片上限、预算与提醒。 |
+| `data/dsh-draftahead/<profile>/` | `privacy` 的模式、逐项授权、获准 provider 与已许可模型映射，全局卡片，按 WorkspaceId 隔离的历史授权 ID、项目卡片和脱敏反馈，影响限额的持久账本。 |
+| `state/dsh-draftahead/<profile>/` | 可重建的统计索引和汇总。清除时记录统计起点，不能从旧账本恢复已清除的展示记录。 |
 | Host 会话内存 | `SessionMemory` 保留当前约束、任务进度与必要近轮投影。会话释放时清除，可从授权的活跃日志重建。草稿、候选、请求和 LRU 不写入持久配置。 |
 
-从实际 Host 根和 `ctx.profileContext` 确认当前 profile。分别以 `dshPath({ category, dshHome }, 'dsh-nextcue', profile)` 解析独立目录，Host 自行创建。profile 与 WorkspaceId 作为安全编码后的独立路径段，禁止接收客户端路径或仅用工作目录归并。无法确认根或 profile 时拒绝跨域读写。全局仅指当前数据根和 profile 内通用表达习惯，项目仅用当前 WorkspaceId 工作规则，会话只用本轮所在会话。历史原文不跨项目。
+从实际 Host 根和 `ctx.profileContext` 确认当前 profile。分别以 `dshPath({ category, dshHome }, 'dsh-draftahead', profile)` 解析独立目录，Host 自行创建。profile 与 WorkspaceId 作为安全编码后的独立路径段，禁止接收客户端路径或仅用工作目录归并。无法确认根或 profile 时拒绝跨域读写。全局仅指当前数据根和 profile 内通用表达习惯，项目仅用当前 WorkspaceId 工作规则，会话只用本轮所在会话。历史原文不跨项目。
 
 ### 6.1 缺省值、首次启用体验与严格模式定稿
 
 - **冻结默认值**：`800ms` 停顿延迟、有效草稿 ≥ 3 字符、硬截止 `5000ms`、最多 3 条候选、同类改写 ≥ 3 次提炼、每域默认上限 15 条；隐私默认 `standard`、模型默认 `follow_session`、性能默认 `balanced`。总开关默认 `line.enabled: false`、`privacy.authorizedProviders: []`；开启后 `nextMessage` 默认可用，`draftContinuation`、历史、学习、模型映射与预算默认关闭。
 - **首次安装启用体验（Step 3 定稿，兼顾零未经告知外发与防「插件看似无效」）**：
   1. **坚持默认关闭**：首次安装绝不在用户未明确同意前后台调用云端模型或消耗额度。总开关为 `false` 时，输入框侧保持完全静默与零键位拦截（不抢键、不在每个聊天框叠加常驻横幅）。
-  2. **设置页一键启用向导**：打开「设置 → NextCue」时，只要 `line.enabled === false` 或 `privacy.authorizedProviders.length === 0`，页面顶部置顶展示非阻塞「首次启用引导卡」：一句话说明后台预测外发边界，自动读取 `POST /models` 展示当前会话服务商（若存在），提供单一主操作按钮「启用并授权当前服务商（`<provider>`）」（按单写者契约串行先写 `privacy` 获取新 `policyRev` 再写 `line.enabled = true`；若 `canEditLine === false` 则保留保存 `privacy` 并明示编辑 `cordis.patch.yml` 的步骤）。
-  3. **启用后精准状态反馈（避免静默失灵）**：当用户已开启 `line.enabled === true`，但触发预测时遇到 `provider_unauthorized`（例如新建/切换到了未授权服务商）或 `reasoning_unconfirmed`（当前模型强制思考且无映射），输入框覆盖层按 `(sessionId, code, route.provider, route.model)` 维度**每个会话/路由组合至多展示一次**轻量、不抢焦点、不改编辑器 DOM、打字或按 `Esc` 即隐藏的状态提示条（`role="status"`），明确点名具体 `provider / model` 并引导前往「设置 → NextCue」一键授权或配置同服务商映射。
-  4. **安装文档同步提示**：Phase 5 中英文 README 安装步骤第 2 步明确写出「安装后默认关闭以保护隐私，请前往设置 → NextCue 一键启用并授权服务商」。
+  2. **设置页一键启用向导**：打开「设置 → DraftAhead」时，只要 `line.enabled === false` 或 `privacy.authorizedProviders.length === 0`，页面顶部置顶展示非阻塞「首次启用引导卡」：一句话说明后台预测外发边界，自动读取 `POST /models` 展示当前会话服务商（若存在），提供单一主操作按钮「启用并授权当前服务商（`<provider>`）」（按单写者契约串行先写 `privacy` 获取新 `policyRev` 再写 `line.enabled = true`；若 `canEditLine === false` 则保留保存 `privacy` 并明示编辑 `cordis.patch.yml` 的步骤）。
+  3. **启用后精准状态反馈（避免静默失灵）**：当用户已开启 `line.enabled === true`，但触发预测时遇到 `provider_unauthorized`（例如新建/切换到了未授权服务商）或 `reasoning_unconfirmed`（当前模型强制思考且无映射），输入框覆盖层按 `(sessionId, code, route.provider, route.model)` 维度**每个会话/路由组合至多展示一次**轻量、不抢焦点、不改编辑器 DOM、打字或按 `Esc` 即隐藏的状态提示条（`role="status"`），明确点名具体 `provider / model` 并引导前往「设置 → DraftAhead」一键授权或配置同服务商映射。
+  4. **安装文档同步提示**：Phase 5 中英文 README 安装步骤第 2 步明确写出「安装后默认关闭以保护隐私，请前往设置 → DraftAhead 一键启用并授权服务商」。
 - **严格模式锁定决策与产品理由（Step 3 正式确认）**：
   - `strict` 模式在 `PrivacySchema` 与 Host 执法层**直接强制锁定** `globalPreferences: false`、`projectPreferences: false`，以及 `draft / historyAnalysis / historyToModel / feedbackLearning / feedbackToModel: false`（仅保留 `sessionContext` 可开）。
   - **产品与安全理由**：
@@ -235,10 +235,10 @@ Host 先过滤元话术与近重复，续写按「草稿最长后缀 = 候选最
 ### 7.1 Lexical `contentEditable` 多行灰字镜像层定稿
 
 1. **挂载与严格卡片级作用域**：
-   - 在可用 Client 作用域按 `scope.slots.inject('conversation.input.overlay', () => scope.slots.register({ name: 'conversation.input.overlay', id: 'nextcue-overlay', order: ... }, View))` 挂载；无 `sessionId` 的新建页不寻找替代锚点。
+   - 在可用 Client 作用域按 `scope.slots.inject('conversation.input.overlay', () => scope.slots.register({ name: 'conversation.input.overlay', id: 'draftahead-overlay', order: ... }, View))` 挂载；无 `sessionId` 的新建页不寻找替代锚点。
    - 通过 `useInput` 观察 `draft / draftRev / phase / claim / occurrences / attachmentIds`，仅在 `line.enabled === true`、`phase === 'plain'`、无 `claim`、聚焦且可编辑时活动。
    - DOM 定位严格限定在当前槽位根节点调用 `overlayEl.closest('[data-composer-card]')` 所得卡片内查找 `[data-composer-input]`（Lexical `contentEditable` 根）与 `[data-input-scroll]`（滚动容器），严禁使用全局 `document.querySelector` 避免分屏串扰。若任一元素缺失、断开或 `clientWidth === 0 || clientHeight === 0`，立即安全隐藏镜像层。
-   - **零编辑器 DOM 变更、零抢焦点、零障碍干扰**：灰字镜像完全渲染在 NextCue 自身槽位子节点下，绝不向 `[data-composer-input]` 写入任何节点、属性或样式。灰字容器固定设置 `pointer-events: none; user-select: none; -webkit-user-select: none; contain: layout style;` 与 `aria-hidden="true"`，无 `tabIndex`，点击/滚轮/选区/屏幕阅读器完全穿透至 Lexical 原生编辑器。
+   - **零编辑器 DOM 变更、零抢焦点、零障碍干扰**：灰字镜像完全渲染在 DraftAhead 自身槽位子节点下，绝不向 `[data-composer-input]` 写入任何节点、属性或样式。灰字容器固定设置 `pointer-events: none; user-select: none; -webkit-user-select: none; contain: layout style;` 与 `aria-hidden="true"`，无 `tabIndex`，点击/滚轮/选区/屏幕阅读器完全穿透至 Lexical 原生编辑器。
 
 2. **两种渲染模式的精确几何对齐与降级策略（应对无原生光标像素坐标 API）**：
    - **公共视口裁剪壳**：依据 `scrollEl.getBoundingClientRect()` 相对 `overlayEl`（零高容器）的偏移定位裁剪层（`position: absolute; overflow: hidden`），严格把一切灰字限制在 `[data-input-scroll]` 可见内容区内，绝不溢出遮挡工具栏或撑开输入框引起布局跳动。
@@ -246,7 +246,7 @@ Host 先过滤元话术与近重复，续写按「草稿最长后缀 = 候选最
    - **模式 A｜空框整句预览（`mode === 'next_message'`，`draft === ''`）**：
      - 优先读取 `editorEl` 内首个段落块（如 Lexical 空 `<p>`）的 `getBoundingClientRect()` 相对 `overlayEl` 的起笔坐标，缺省回退至 `editorEl` 内容盒原点（`rect.top + paddingTop`、`rect.left + paddingLeft`）。
      - 灰字在裁剪壳内按 `white-space: pre-wrap; overflow-wrap: break-word;` 渲染。
-     - **原生占位符防重叠约定**：绝不用不透明背景盖住编辑器（否则会遮挡闪烁光标），也不直接修改宿主 DOM。Phase 1 真机实测确认原生 `conversation.input.placeholder` 在空框聚焦时是否仍显示；若重叠，则通过 `ctx.effect()` 注入可逆的局部样式规则（如按 NextCue 自身属性驱动的 `[data-composer-card]:has([data-nextcue-empty-ghost]) <实测占位选择器> { opacity: 0; }`），插件禁用或灰字消失瞬间自动复原，保持零残留；若浏览器/DOM 结构不适用，则安全降级为不遮挡光标的非重叠提示或隐藏。
+     - **原生占位符防重叠约定**：绝不用不透明背景盖住编辑器（否则会遮挡闪烁光标），也不直接修改宿主 DOM。Phase 1 真机实测确认原生 `conversation.input.placeholder` 在空框聚焦时是否仍显示；若重叠，则通过 `ctx.effect()` 注入可逆的局部样式规则（如按 DraftAhead 自身属性驱动的 `[data-composer-card]:has([data-draftahead-empty-ghost]) <实测占位选择器> { opacity: 0; }`），插件禁用或灰字消失瞬间自动复原，保持零残留；若浏览器/DOM 结构不适用，则安全降级为不遮挡光标的非重叠提示或隐藏。
    - **模式 B｜多行草稿末尾续写（`mode === 'draft_continuation'`，`draft !== ''`）**：
      - **引用芯片与附件安全边界（`U+FFFC`）**：`TokenSpan` 使用 detect 坐标（每个内联引用芯片仅占 1 个 `U+FFFC`），而 `draft` 为剪贴板投影，长度与渲染宽度均不等价。因此当 `occurrences.length > 0`（草稿内存在内联引用芯片）时，v1 默认**安全让权（不触发草稿续写且隐藏内联灰字）**，待真实 DSH 验证芯片坐标映射后再考虑放开；`attachmentIds` 非内联附件绝不展开外发。
      - **三层零变更光标像素测量**：校验 `window.getSelection()` 存在、`isCollapsed === true`、`editorEl.contains(sel.anchorNode)`、且只读末尾 Range（光标至 `editorEl` 末端）无任何剩余文本或非空子节点（允许 Lexical 尾段末尾的占位 `<br>`）。随后按三层顺序取只读光标矩形：
@@ -277,7 +277,7 @@ Host 先过滤元话术与近重复，续写按「草稿最长后缀 = 候选最
 
 **严格让权优先级顺序（由高到低）**：
 
-| 优先级 | 触发条件与精确判定信号 | NextCue 行为 |
+| 优先级 | 触发条件与精确判定信号 | DraftAhead 行为 |
 | --- | --- | --- |
 | 1. 停用 / 非可编辑态 | `!config.line.enabled`、`phase !== 'plain'`、`claim != null`、编辑器失焦或 `event.defaultPrevented` | 完全让权，不拦截任何按键。 |
 | 2. 中文 IME 组合态 | 五重联合判定任一命中：① `editorEl.hasAttribute('data-composer-composing')`（**查属性存在性**，非属性值）；② 绑定在 `editorEl` 的本地 `compositionstart / compositionend` 标志；③ `event.isComposing === true`；④ `event.keyCode === 229 \|\| event.key === 'Process'`；⑤ **`compositionend` 后 `50ms` 迟到按键保护窗**（覆盖宿主 10ms 与 Chromium/Electron 下搜狗/微信/微软拼音迟到 `Enter / Tab / Esc`） | 选字期间不拦任何键、不发请求；`compositionstart` 立即作废并隐藏已有灰字；提交结束并稳定后按新草稿重判。 |
@@ -298,14 +298,14 @@ Host 先过滤元话术与近重复，续写按「草稿最长后缀 = 候选最
 | `manual`（手动预测） | `Ctrl+Alt+Enter` | `Ctrl+Alt+Enter` | `Ctrl+Alt+Enter`（`Control + Option + Return`） | 精确修饰匹配且 `!event.getModifierState('AltGraph')`、`!metaKey`、`!shiftKey`、`!session.running`；DSH `keymap.ts` 遇到 `Alt` 会提前退出提交分支，仍须分平台真机复测确认零误发 |
 
 - **自定义快捷键安全校验与解绑**：
-  - 禁止将以下按键保存为 NextCue 自定义快捷键（前端录入与 Host `local` 写入双重拒绝）：`Enter`、`Shift+Enter`、`Ctrl+Enter`、`Meta+Enter`、`Backspace`、`Delete`、`Space`、无 `Ctrl/Alt/Meta` 修饰的单打印字符，以及含 `AltGraph` 的组合。
+  - 禁止将以下按键保存为 DraftAhead 自定义快捷键（前端录入与 Host `local` 写入双重拒绝）：`Enter`、`Shift+Enter`、`Ctrl+Enter`、`Meta+Enter`、`Backspace`、`Delete`、`Space`、无 `Ctrl/Alt/Meta` 修饰的单打印字符，以及含 `AltGraph` 的组合。
   - 同平台下两个不同动作禁止绑定同一非空组合键（阻止自冲突）；macOS 录入 `Ctrl+ArrowRight` / `Ctrl+ArrowLeft` 时给出非阻塞系统切换桌面冲突提醒。
   - 若宿主提供 `ctx.shortcuts.describeBinding(binding)`，设置页录入时调用其 `issue / conflicts` 仅作**辅助提示**（因 Web 全局注册器规则比编辑器作用域更严，不因此禁止合法的 `Tab` / `Escape` 编辑器绑定）。
   - 任意动作均支持显式解绑为 `null`（「未绑定」），并提供「恢复当前平台默认键位」一键重置。
 
 ### 7.3 7 分区单页 `settings.section` 与只读冲突提示定稿
 
-只注册一个 `root/list` 槽位 `settings.section`（`id: 'nextcue'`，可选配套 `settings.section.icon`，通过 owner 的 `close()` 退出）。视觉上严格使用宿主 CSS 变量（`--dsw-alias-label-primary / secondary / tertiary`、`--dsw-specific-input-major`、`--dsw-font-family`）与 `body[data-ds-dark-theme]`；通过 `ctx.locale.register('dsh-nextcue', { zh, en })`（受 `ctx.effect()` 回收）与 `ctx.locale.bind` 提供完整中英文界面（界面语言跟随 DSH，预测语言跟随用户对话表达）。
+只注册一个 `root/list` 槽位 `settings.section`（`id: 'draftahead'`，可选配套 `settings.section.icon`，通过 owner 的 `close()` 退出）。视觉上严格使用宿主 CSS 变量（`--dsw-alias-label-primary / secondary / tertiary`、`--dsw-specific-input-major`、`--dsw-font-family`）与 `body[data-ds-dark-theme]`；通过 `ctx.locale.register('dsh-draftahead', { zh, en })`（受 `ctx.effect()` 回收）与 `ctx.locale.bind` 提供完整中英文界面（界面语言跟随 DSH，预测语言跟随用户对话表达）。
 
 **页面顶部条件性非阻塞横幅（按需出现）**：
 1. **首次启用引导横幅**：`!config.line.enabled` 或 `authorizedProviders.length === 0` 时展示，提供一键「启用并授权当前服务商」或分步引导（见 §6.1）。
@@ -314,7 +314,7 @@ Host 先过滤元话术与近重复，续写按「草稿最长后缀 = 候选最
      1. 获准可用时调用 `ctx.remote.pluginInventory.list()`，核对 `moduleName / entryId / enabled / fiberPhase`（对照 00 §6.4 已知包：`dsh-composer-predictions`、`@bosaiting/dsh-composer-predictions`、`@michengai/dsh-codex-ui/composer` / `codex-ui-composer`）；
      2. 订阅 `ctx.slots.entriesOfSlot('conversation.input.overlay')`，核对有效条目 `module / options.id`（如 `composer-predictions`、`bosaiting-composer-predictions`、`codex-ui-composer-prediction`，排除自身及普通菜单）。
    - 严格区分四类诚实状态：「已激活共存（可能存在灰字重叠或 `Tab` 键竞争）」「已安装但未激活」「检测到其他未知输入覆盖层」「检测状态未知（无插件清单权限或加载中）」，绝不因仅安装主题或存在槽位就断言对方正在预测。
-   - 写操作**仅允许关闭 NextCue 自身**（调用 `settings` 写 `line.enabled = false`；若 `canEditLine === false` 则按钮置灰并提示修改 `cordis.patch.yml`），附带「本次忽略提示」按钮。**严禁**探测或调用第三方私有接口（如 `probeCodexUi`、`reconcilePredictionEngine`），严禁修改其他插件配置或阻断聊天。
+   - 写操作**仅允许关闭 DraftAhead 自身**（调用 `settings` 写 `line.enabled = false`；若 `canEditLine === false` 则按钮置灰并提示修改 `cordis.patch.yml`），附带「本次忽略提示」按钮。**严禁**探测或调用第三方私有接口（如 `probeCodexUi`、`reconcilePredictionEngine`），严禁修改其他插件配置或阻断聊天。
 3. **行配置只读提示（`canEditLine === false`）**：
    - 当 `SettingsSnapshot.canEditLine === false` 时，顶栏显示明确说明并将所有归属 `line` 的控件统一置为 `disabled` +「配置行只读」徽章，同时明确告知 `local`（快捷键、卡片上限、预算）与 `privacy`（隐私模式、权限、服务商授权）仍可正常保存。
    - 任何写入返回 `stale`（`policyRev` 过期）时自动重拉最新快照并提示重试；返回 `storage_failed` 等失败时回滚界面并诚实报错，绝不假报保存成功。
@@ -329,7 +329,7 @@ Host 先过滤元话术与近重复，续写按「草稿最长后缀 = 候选最
 | 4 | **快捷键 / Shortcuts** | 平台切换 Tab（默认匹配当前 OS：`Windows / Linux / macOS`）；6 项动作键位录入框、单键解绑（「未绑定」）、自冲突与 `ctx.shortcuts.describeBinding` 辅助冲突提示；「恢复当前平台默认」按钮 | 作用域与让权说明（仅聊天框内生效、严禁绑定发送键、中文选字与 `/` `@` 菜单自动让权） |
 | 5 | **用量与预算 / Usage & Budget** | 周期切换（**今日 / 本月**）；预测请求次数；Token 分项（未缓存输入 / 缓存读 / 缓存写 / 输出，缺失分项显示 `未知 / Unknown`）；费用估算（仅可核实完整用量及单价时显示「约 `<币种> <金额>`（估算）」，**任何缺测或无可靠价表一律显示 `未知 / Unknown`，严禁显示 `0`、`¥0`、`$0`**）；4 类互斥采纳明细（原样采纳 / 改写后采纳 / 部分采纳 / 忽略）+ 待定（`pending`）+ 采纳率（分母为 0 显示 `未知 / Unknown`）；预算状态徽章（`未开启 / 正常 / 接近上限 / 已暂停预测 / 无法精确计量`） | 日/月预算配置（币种、请求数、Token、金额、提醒阈值 `alertFraction`）；诚实边界提示（说明服务商在完成后才返用量，无法承诺最后一次绝对不超支；超限暂停预测绝不影响正常聊天）；「清除可重建统计」按钮（提示不重置预算账本） |
 | 6 | **隐私与数据 / Privacy & Data** | 顶置数据外发透明告知卡（中英文必显：**「聊天消息由您手动发送，但预测请求可能在后台自动发往您授权的云端服务商；偏好存在本地不等于离线推理；出站前执行本地敏感信息脱敏，绝不经开发者服务器中转。」**）；三种隐私模式（严格 / 标准（默认）/ 个性化，切模式不自动扩权；严格模式明示偏好/草稿/历史/学习已锁定关闭）；逐项权限开关与用途/关闭影响说明；已授权服务商（`authorizedProviders`）查看与一键撤销 | 同工作区历史会话白名单勾选列表（来自 `MemorySnapshot.availableHistorySessions`，仅显示 `{ id, title?, updatedAt? }` 元数据不含正文，勾选与 `historyToModel` 分离授权；无 `sessionId` 或归属不明时只读空态）；本地存储目录说明与全量清除快捷入口 |
-| 7 | **关于 / About** | 产品名称（`NextCue · 智能输入预测`）、版本、MIT 协议、核心安全承诺摘要（永不自动发送/执行工具、本地脱敏、零遥测） | 使用文档、GitHub 仓库与问题反馈入口（未公开发布前仅显示占位说明，绝不编造外部链接） |
+| 7 | **关于 / About** | 产品名称（`DraftAhead · 智能输入预测`）、版本、MIT 协议、核心安全承诺摘要（永不自动发送/执行工具、本地脱敏、零遥测） | 使用文档、GitHub 仓库与问题反馈入口（未公开发布前仅显示占位说明，绝不编造外部链接） |
 
 ## 8. 契约冻结结论与后续取证
 

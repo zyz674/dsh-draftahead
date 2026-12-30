@@ -1,4 +1,4 @@
-// NextCue Client Cordis extension entry (./client -> dist/client.js).
+// DraftAhead Client Cordis extension entry (./client -> dist/client.js).
 // Keep React resolved through ./react.ts so host require('react') runs once and never pulls react/jsx-runtime.
 import './react.ts'
 import { createClientApi } from './api.ts'
@@ -13,19 +13,19 @@ import type {
 import { EN_DICT, LOCALE_NS, ZH_DICT } from './i18n.ts'
 import { createOverlayView } from './OverlayView.tsx'
 import { createSettingsView } from './SettingsView.tsx'
-import { NextCueClientStore } from './store.ts'
-import { installNextCueStyles } from './styles.ts'
+import { DraftAheadClientStore } from './store.ts'
+import { installDraftAheadStyles } from './styles.ts'
 
-export const name = 'dsh-nextcue'
+export const name = 'dsh-draftahead'
 
 export function apply(ctx: ClientContext) {
   const lifetime = new AbortController()
-  ctx.effect(() => () => lifetime.abort(), 'nextcue: requests')
+  ctx.effect(() => () => lifetime.abort(), 'draftahead: requests')
   const api = createClientApi(undefined, lifetime.signal)
-  const store = new NextCueClientStore(api)
+  const store = new DraftAheadClientStore(api)
 
-  ctx.effect(() => () => store.dispose(), 'nextcue: store')
-  ctx.effect(() => installNextCueStyles(), 'nextcue: styles')
+  ctx.effect(() => () => store.dispose(), 'draftahead: store')
+  ctx.effect(() => installDraftAheadStyles(), 'draftahead: styles')
 
   ctx.inject(['slots', 'locale'], scope => {
     const slots = scope.slots
@@ -34,7 +34,7 @@ export function apply(ctx: ClientContext) {
 
     scope.effect(
       () => locale.register(LOCALE_NS, { zh: ZH_DICT, en: EN_DICT }),
-      'nextcue: locale',
+      'draftahead: locale',
     )
     const boundT = locale.bind(LOCALE_NS)
 
@@ -45,8 +45,8 @@ export function apply(ctx: ClientContext) {
       () => liveRemote,
       slots,
     )
-    scope.effect(() => conflictMonitor.bindSlotSubscription(), 'nextcue: conflict-slots')
-    scope.effect(() => () => conflictMonitor.dispose(), 'nextcue: conflict-monitor')
+    scope.effect(() => conflictMonitor.bindSlotSubscription(), 'draftahead: conflict-slots')
+    scope.effect(() => () => conflictMonitor.dispose(), 'draftahead: conflict-monitor')
 
     // Optional Cordis services MUST be bound through child inject scopes so Cordis authorizes
     // property access (e.g. remote:pluginInventory, shortcuts) without blocking core UI if absent.
@@ -57,7 +57,7 @@ export function apply(ctx: ClientContext) {
       void conflictMonitor.refresh().catch(() => {})
       remoteScope.effect(() => () => {
         if (liveRemote === boundRemote) liveRemote = undefined
-      }, 'nextcue: optional-remote-inventory')
+      }, 'draftahead: optional-remote-inventory')
     })
 
     scope.inject(['shortcuts'], shortcutScope => {
@@ -66,7 +66,7 @@ export function apply(ctx: ClientContext) {
       liveShortcuts = boundShortcuts
       shortcutScope.effect(() => () => {
         if (liveShortcuts === boundShortcuts) liveShortcuts = undefined
-      }, 'nextcue: optional-shortcuts')
+      }, 'draftahead: optional-shortcuts')
     })
 
     const SettingsView = createSettingsView(api, store, boundT, {
@@ -77,7 +77,7 @@ export function apply(ctx: ClientContext) {
       slots.register(
         {
           name: 'settings.section',
-          id: 'nextcue',
+          id: 'draftahead',
           order: 85,
           label: () => boundT('nav'),
           locale: LOCALE_NS,
@@ -94,7 +94,7 @@ export function apply(ctx: ClientContext) {
         overlaySlots.register(
           {
             name: 'conversation.input.overlay',
-            id: 'nextcue-overlay',
+            id: 'draftahead-overlay',
             order: 10,
             locale: LOCALE_NS,
             inject: (sessionId: string) => {

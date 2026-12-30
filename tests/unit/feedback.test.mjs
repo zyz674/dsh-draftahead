@@ -10,7 +10,7 @@ import { delta, fails, fixture, frames, ok, stop, suggestion } from './fixture.m
 
 const project = { scope: 'project', sessionId: 'session' }
 const read = f => ok(f.post('memory', { op: 'read', ...project }))
-const file = f => join(f.home, 'data', 'dsh-nextcue', 'default', 'memory', 'projects', f.state.workspace.id + '.json')
+const file = f => join(f.home, 'data', 'dsh-draftahead', 'default', 'memory', 'projects', f.state.workspace.id + '.json')
 const data = async f => JSON.parse(await readFile(file(f), 'utf8'))
 const message = (text, kind = 'user') => ({ source: { kind }, content: [{ type: 'text', text }] })
 const proposal = { id: 'plan', scope: 'project', rule: '先给方案，等我确认', rationale: '多次要求先确认方案',
@@ -264,7 +264,7 @@ async function prime(t, response = result, limit) {
   const gate = Promise.withResolvers()
   f.state.stream = async function *() {
     const options = f.state.calls.at(-1)
-    if (options.system.startsWith("You are NextCue's local preference distiller")) {
+    if (options.system.startsWith("You are DraftAhead's local preference distiller")) {
       entered.resolve(options)
       await gate.promise
       yield delta(JSON.stringify(response))

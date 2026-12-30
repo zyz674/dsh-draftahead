@@ -1,6 +1,6 @@
 ---
 name: Bug Report / 问题反馈
-about: Report a bug or unexpected behavior in NextCue (dsh-nextcue)
+about: Report a bug or unexpected behavior in DraftAhead (dsh-draftahead)
 title: "[Bug] "
 labels: bug
 assignees: ""
@@ -12,7 +12,7 @@ assignees: ""
 
 ### Environment / 运行环境
 
-- **NextCue (`dsh-nextcue`) version**: (e.g. `1.0.0`)
+- **DraftAhead (`dsh-draftahead`) version**: (e.g. `1.0.0`)
 - **DeepSeek Harness (DSH) version**: (e.g. `0.4.0-rc.1`)
 - **Operating System**: (e.g. Windows 11 / macOS 15 / Ubuntu 24.04)
 - **Host Surface & Browser**: (e.g. Web UI in Chrome 134 / Edge 134, or Electron Desktop)
@@ -42,7 +42,7 @@ What you expected to happen instead.
 ### Actual Behavior & Sanitized Evidence / 实际表现与脱敏证据
 
 - Does normal chatting or message sending still work? (`Yes` / `No`)
-- Did NextCue ever auto-send a message or invoke a tool? (`No` / `Yes — please mark urgent`)
+- Did DraftAhead ever auto-send a message or invoke a tool? (`No` / `Yes — please mark urgent`)
 - Paste sanitized screenshots or console/network error codes (status codes only, no secrets or private chat text):
 
 ```text

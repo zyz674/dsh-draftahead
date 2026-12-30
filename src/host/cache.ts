@@ -27,7 +27,7 @@ export function digest(value: unknown) {
 export function fingerprint(identity: Identity, prompt: { system: string; text: string }, draft?: string) {
   // The prompt is already redacted. Different originals may mask to the same prompt
   // but require different overlap removal. Keep neither original nor intermediate keys.
-  return digest(['nextcue-b1-b2-v2', identity, digest(prompt), draft === undefined ? null : digest(draft)])
+  return digest(['draftahead-b1-b2-v2', identity, digest(prompt), draft === undefined ? null : digest(draft)])
 }
 
 type Entries = Map<string, readonly string[]>

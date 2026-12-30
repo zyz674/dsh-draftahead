@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { aggregate, budgetStatus, estimateCost, periods, readUsage } from '../core/billing.ts'
-import { OUTCOMES, type LedgerEntry, type ModelRef, type NextCueApi, type Outcome,
+import { OUTCOMES, type LedgerEntry, type ModelRef, type DraftAheadApi, type Outcome,
   type PeriodStats, type Statistics, type TokenUsage } from '../shared/contracts.ts'
 import { identifier, Refusal, reject } from './http.ts'
 import { load, saveFiles, type createSettings } from './settings.ts'
@@ -120,7 +120,7 @@ export function createStats(settings: ReturnType<typeof createSettings>, pause: 
     })
   }
 
-  function handle({ op }: NextCueApi['stats']['request'], signal: AbortSignal): Promise<Statistics> {
+  function handle({ op }: DraftAheadApi['stats']['request'], signal: AbortSignal): Promise<Statistics> {
     return serial(async paths => {
       const entries = await ledger(paths)
       // A ledger offset is unambiguous even for a clear and a new reservation in the same millisecond.

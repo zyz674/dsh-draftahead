@@ -1,16 +1,16 @@
-# NextCue for DeepSeek Harness · 产品需求文档
+# DraftAhead for DeepSeek Harness · 产品需求文档
 
-**NextCue · 智能输入预测**  
+**DraftAhead · 智能输入预测**  
 *Your next thought, one Tab away.* ｜ 心中所想，一键即达。
 
 | 项目 | 内容 |
 | --- | --- |
-| 产品名称 | NextCue |
-| 中文名称 | NextCue · 智能输入预测 |
+| 产品名称 | DraftAhead |
+| 中文名称 | DraftAhead · 智能输入预测 |
 | 产品类型 | DeepSeek Harness 原生扩展插件 |
 | 开源协议 | MIT |
-| GitHub 仓库名 | `dsh-nextcue`（初步检索未见冲突，建仓前二次核实） |
-| npm 包名 | `dsh-nextcue`（初步检索未见冲突，发布前通过 `npm view` 二次核实） |
+| GitHub 仓库名 | `dsh-draftahead`（初步检索未见冲突，建仓前二次核实） |
+| npm 包名 | `dsh-draftahead`（初步检索未见冲突，发布前通过 `npm view` 二次核实） |
 | 目标版本 | v1.0.0 |
 | 文档状态 | 21 项产品决策与 6 项核心技术/体验增补已确认，接口细节及性能待实测验证 |
 | 目标用户 | 使用 DeepSeek Harness（下文简称 DSH）桌面端和 Web 端的用户 |
@@ -22,7 +22,7 @@
 
 ## 1 产品范围
 
-NextCue 在两个时刻提供帮助。AI 回复结束时，它根据当前任务预测用户可能发送的下一条消息。用户已经开始写消息时，它可以在用户停顿后续写草稿。两种功能可分别开关。
+DraftAhead 在两个时刻提供帮助。AI 回复结束时，它根据当前任务预测用户可能发送的下一条消息。用户已经开始写消息时，它可以在用户停顿后续写草稿。两种功能可分别开关。
 
 ### 1.1 使用场景
 
@@ -177,7 +177,7 @@ NextCue 在两个时刻提供帮助。AI 回复结束时，它根据当前任务
 
 ### 5.2 对外品牌
 
-NextCue 使用独立品牌色与视觉识别体系。发布材料包括原创 Logo、插件市场图标（须满足 `awesome-dsh-plugin` 规范，提供 GitHub 托管的光栅图 PNG/JPG/WebP，不使用 SVG）、GitHub 项目头图、中英文项目主页及真实运行演示。视觉设计沿用同一方向，默认完成并核验一稿。
+DraftAhead 使用独立品牌色与视觉识别体系。发布材料包括原创 Logo、插件市场图标（须满足 `awesome-dsh-plugin` 规范，提供 GitHub 托管的光栅图 PNG/JPG/WebP，不使用 SVG）、GitHub 项目头图、中英文项目主页及真实运行演示。视觉设计沿用同一方向，默认完成并核验一稿。
 
 ## 6 验收标准
 
@@ -226,13 +226,13 @@ NextCue 使用独立品牌色与视觉识别体系。发布材料包括原创 Lo
 - [ ] 安装、配置、升级、卸载、隐私、常见问题及平台兼容性说明。
 - [ ] 贡献指南、问题反馈模板和更新日志。
 - [ ] 可用于安装的 Git 仓库版本、GitHub Releases 预构建安装包及 npm 包。
-- [ ] DSH 插件市场收录申请：向策展仓库 `awesome-dsh-plugin` 提交 PR（新增 `data/plugins/<owner>__dsh-nextcue.yml`，不直接向 `dsh-market` 仓库提 PR），合入后由 `dsh-market` 自动同步展示。最终收录取决于市场维护者的决定。
+- [ ] DSH 插件市场收录申请：向策展仓库 `awesome-dsh-plugin` 提交 PR（新增 `data/plugins/<owner>__dsh-draftahead.yml`，不直接向 `dsh-market` 仓库提 PR），合入后由 `dsh-market` 自动同步展示。最终收录取决于市场维护者的决定。
 
 ### 7.3 发布前待核实事项
 
 | 事项 | 当前状态 |
 | --- | --- |
-| NextCue 品牌冲突、GitHub 仓库名及 npm 包名 | 初步公开检索未发现 `dsh-nextcue` 同名仓库或 npm 包（泛词 NextCue 外部已有其他产品，包名带 `dsh-` 前缀规避冲突）；建仓与发布前需通过 `npm view dsh-nextcue` 二次核实 |
+| DraftAhead 品牌冲突、GitHub 仓库名及 npm 包名 | 初步公开检索未发现 `dsh-draftahead` 同名仓库或 npm 包（泛词 DraftAhead 外部已有其他产品，包名带 `dsh-` 前缀规避冲突）；建仓与发布前需通过 `npm view dsh-draftahead` 二次核实 |
 | DSH 接口与版本兼容性 | Phase 0 已基于官方 `dsh-v0.4.0-rc.1`（Electron `BrowserWindow` + Cordis）完成静态接口核查，真实安装、运行态与桌面传输待实测验证 |
 | Windows、macOS、Linux、Web | 均为首版目标，需分别实测快捷键与中文输入法行为 |
 | 预测相关性、重复率、采纳率、延迟和费用 | 待建立离线评测集基线并实测 |
@@ -260,7 +260,7 @@ NextCue 使用独立品牌色与视觉识别体系。发布材料包括原创 Lo
 | 13C | 设置界面 | 常用设置与高级设置分层展示 |
 | 14C | 平台支持 | Windows、macOS、Linux 桌面端及 Web 端 |
 | 15D | 分发渠道 | GitHub、Releases、npm、市场索引及收录申请 |
-| 16A | 产品名称 | NextCue |
+| 16A | 产品名称 | DraftAhead |
 | 17C | 品牌设计 | 独立品牌视觉，插件内部融入 DSH |
 | 18A | 开源协议 | MIT |
 | 19C | 开发方式 | 独立开发，研究已有开源项目的设计与兼容性经验 |

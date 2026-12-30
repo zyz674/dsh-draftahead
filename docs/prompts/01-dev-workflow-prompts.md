@@ -1,4 +1,4 @@
-# NextCue（`dsh-nextcue`）Codex × Antigravity 单分支串行乒乓研发 Prompt 套件
+# DraftAhead（`dsh-draftahead`）Codex × Antigravity 单分支串行乒乓研发 Prompt 套件
 
 > **使用方式**：按下方「执行总览表」顺序，每推进一个回合就新开一次干净会话，将对应 Prompt 直接复制发送给 **Codex** 或 **Antigravity**。
 > 本套件严格采用 **单分支串行乒乓** 模式：同一时间只有一位 Agent 写代码，每次结束输出 `docs/handoff/` 交接单并保持构建通过，下一位 Agent 读取交接单无缝接棒。
@@ -31,7 +31,7 @@
 ### Prompt 0｜Phase 0：DSH 源码实探与零幻觉接口规格（Codex）
 
 ```markdown
-你正在与 Antigravity 采用「单分支串行乒乓」模式合作开发 DeepSeek Harness 原生扩展插件 `NextCue`（中文名：`NextCue · 智能输入预测`，仓库名与 npm 包名均为 `dsh-nextcue`，MIT 协议）。
+你正在与 Antigravity 采用「单分支串行乒乓」模式合作开发 DeepSeek Harness 原生扩展插件 `DraftAhead`（中文名：`DraftAhead · 智能输入预测`，仓库名与 npm 包名均为 `dsh-draftahead`，MIT 协议）。
 
 请先完整阅读仓库根目录的 `AGENTS.md` 和 `prd.md`。
 
@@ -54,7 +54,7 @@
    - 如何检测并识别环境中已启用的同类预测插件（如 `dsh-composer-predictions` 或内置预测主题）。
 4. **分发与市场规范核实**：
    - 核实 `awesome-dsh-plugin` 当前最新的 `data/plugins/<owner>__<repo>.yml` Schema、`category` 枚举与光栅图标校验规则；
-   - 使用非侵入方式核实 `npm view dsh-nextcue` 包名可用性。
+   - 使用非侵入方式核实 `npm view dsh-draftahead` 包名可用性。
 
 ### 产出与交接要求
 1. 写入 `docs/spec/00-dsh-interface-spec.md`（每条结论附源码路径/符号；无法静态确认的显式列入「待运行态实测清单」）。
@@ -69,7 +69,7 @@
 请先完整阅读 `AGENTS.md`、`prd.md`、`docs/spec/00-dsh-interface-spec.md`、`docs/prompts/02-runtime-llm-prompts.md` 和 `docs/handoff/phase-0-codex.md`。
 
 ### 本次任务（架构设计与契约起草，暂不实现具体业务逻辑）
-严格基于 Phase 0 核实过的真实 DSH 接口，设计 `dsh-nextcue` 的工程架构与共享契约，完成以下交付物：
+严格基于 Phase 0 核实过的真实 DSH 接口，设计 `dsh-draftahead` 的工程架构与共享契约，完成以下交付物：
 1. 编写 `docs/spec/01-architecture-and-contracts.md`，必须涵盖：
    - 仓库目录结构与构建产出方案（满足 `dsh.bundle.patch` / `cordis.patch.yml`，普通用户安装后无需手工编译或改宿主）；
    - **核心预测状态机**（Idle / Debouncing / Requesting / Streaming / Ready / Dismissed / Error / BudgetPaused）与并发过期守卫（`requestId` + `sessionId` + `turnId` + `draftSnapshot` + `AbortController`）；
@@ -79,7 +79,7 @@
    - **三层本地记忆存储 Schema**（Global / Project / Session 隔离 + 反馈事件日志 + 离线批处理规则卡片，强制 `non_authorizing: true`）；
    - **Secret Redaction 本地脱敏**、**Host/Origin 鉴权**、**用量统计、未知费用兜底与预算熔断设计**。
 2. 初始化工程脚手架与冻结契约草案：
-   - `package.json`（包名 `dsh-nextcue`，MIT 协议，含 `dsh.bundle.patch`）、`tsconfig.json`、`cordis.patch.yml`、测试框架配置；
+   - `package.json`（包名 `dsh-draftahead`，MIT 协议，含 `dsh.bundle.patch`）、`tsconfig.json`、`cordis.patch.yml`、测试框架配置；
    - `src/shared/contracts.ts`（定义全部配置 Schema、隐私权限位、分平台默认快捷键、RPC/流式事件契约、记忆卡片与统计数据结构）。
 
 ### 约束与交接
@@ -193,11 +193,11 @@
 请先完整阅读 `AGENTS.md`、`prd.md` 第 5.2 节与第 7.2 节，以及 `docs/handoff/phase-4-antigravity.md`。
 
 ### 本次任务（Phase 5 — 开源门面、品牌视觉与文档体系）
-在核心功能已完成内部体验后，为 `NextCue`（`dsh-nextcue`）打造一流的开源发布资产与文档（视觉体系沿用统一独立品牌色，一稿高质量核验完成）：
+在核心功能已完成内部体验后，为 `DraftAhead`（`dsh-draftahead`）打造一流的开源发布资产与文档（视觉体系沿用统一独立品牌色，一稿高质量核验完成）：
 1. **原创品牌视觉素材**（存放至 `assets/`）：
-   - `assets/logo.png`（及矢量源稿若需要）：NextCue 原创极简科技感 Logo；
+   - `assets/logo.png`（及矢量源稿若需要）：DraftAhead 原创极简科技感 Logo；
    - `assets/market-icon.png`：**专供 `awesome-dsh-plugin` / `dsh-market` 使用的方形光栅图标**（严格 PNG 格式，高对比度小尺寸清晰，禁止 SVG）；
-   - `assets/banner.png`：GitHub 项目头图（体现「NextCue · Your next thought, one Tab away.」及核心差异化定位）。
+   - `assets/banner.png`：GitHub 项目头图（体现「DraftAhead · Your next thought, one Tab away.」及核心差异化定位）。
 2. **中英文开源文档体系**：
    - `README.md`（英文）与 `README.zh-CN.md`（中文）：包含项目定位、与基础预测插件的差异化优势、真实运行演示图/GIF 占位与实拍嵌入、零编译安装步骤（`dsh-market` / `dsh plugin add` / npm）、配置/升级/卸载指南、隐私与安全透明说明（本地脱敏、后台请求边界、未知费用诚实声明）、平台兼容性矩阵（**只如实标注已验证平台，未实测平台标明「待实测」**）与 FAQ；
    - `LICENSE`（MIT）、`CONTRIBUTING.md`、`CHANGELOG.md`（v1.0.0 草案）、`.github/ISSUE_TEMPLATE/`（Bug 反馈与功能建议模板）。
@@ -225,7 +225,7 @@
 2. **并发与稳定性回归**：运行全部单元测试、竞态测试与 `tests/eval/` 离线黄金评测集，记录通过率与失败样本分析。
 3. **打包、CI 与发布产物检查**：
    - 补全/检查 `.github/workflows/ci.yml`（typecheck、unit test、build）；
-   - 检查 `package.json`（包名 `dsh-nextcue`、license `MIT`、`keywords` 含 `dsh-plugin`、`dsh.bundle.patch`、`files` 白名单无测试垃圾或敏感文件）与 `cordis.patch.yml`；
+   - 检查 `package.json`（包名 `dsh-draftahead`、license `MIT`、`keywords` 含 `dsh-plugin`、`dsh.bundle.patch`、`files` 白名单无测试垃圾或敏感文件）与 `cordis.patch.yml`；
    - 运行完整生产构建与 `npm pack --dry-run`，核对 tarball 产物清单。
 4. 修复发现的所有 P0/P1 缺陷，写入 `docs/handoff/phase-6-audit-codex.md`，供 Antigravity 执行最终真机总验收。
 ```
@@ -258,13 +258,13 @@
 ### 本次任务（Phase 7 — 公开发布与市场提交材料最终核验，暂不执行远端推送或 npm publish）
 请为我整理并核对 v1.0.0 公开发布前的所有材料与执行清单：
 1. 核对 `prd.md` 7.2 发布清单每一项是否已全部满足；列出任何剩余的「待人工操作/验证项」。
-2. 核实 `npm view dsh-nextcue` 名称仍可用，并整理好我人工执行发布所需的准确命令序列（Git Tag `v1.0.0`、GitHub Repository topic `dsh-plugin`、GitHub Releases 预构建产物上传、`npm publish`）。
-3. 严格对照 `awesome-dsh-plugin` 仓库最新规范，生成可直接提交 PR 的文件草稿 `docs/release/awesome-dsh-plugin-entry.yml`（文件目标路径为 `data/plugins/<我的GitHub用户名>__dsh-nextcue.yml`）：
-   - `url`: `https://github.com/<我的GitHub用户名>/dsh-nextcue`
-   - `name`: `<我的GitHub用户名>/dsh-nextcue`
+2. 核实 `npm view dsh-draftahead` 名称仍可用，并整理好我人工执行发布所需的准确命令序列（Git Tag `v1.0.0`、GitHub Repository topic `dsh-plugin`、GitHub Releases 预构建产物上传、`npm publish`）。
+3. 严格对照 `awesome-dsh-plugin` 仓库最新规范，生成可直接提交 PR 的文件草稿 `docs/release/awesome-dsh-plugin-entry.yml`（文件目标路径为 `data/plugins/<我的GitHub用户名>__dsh-draftahead.yml`）：
+   - `url`: `https://github.com/<我的GitHub用户名>/dsh-draftahead`
+   - `name`: `<我的GitHub用户名>/dsh-draftahead`
    - `category`: 经核实的合法分类（如 `ui`）
    - `icon`: 指向 GitHub 仓库中 `assets/market-icon.png` 的光栅 PNG Raw URL（非 SVG）
-   - `description.en`: 单行英文介绍，清晰体现 NextCue 差异化能力，严格以英文句号 `.` 结尾
+   - `description.en`: 单行英文介绍，清晰体现 DraftAhead 差异化能力，严格以英文句号 `.` 结尾
    - `description.zh`: 简洁准确的中文介绍，以中文句号结尾
    同时起草对应的 PR 标题与 PR 正文说明。
 4. 输出《v1.0.0 人工最终放行清单》，等我审核无误后再由我亲自或授权执行发布。

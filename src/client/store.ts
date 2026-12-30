@@ -4,11 +4,11 @@ import type {
   ApiFailure,
   LineConfig,
   ModelRef,
-  NextCueConfig,
+  DraftAheadConfig,
   RouteFailureCode,
   SettingsSnapshot,
 } from '../shared/contracts.ts'
-import { waitForRetry, type ApiResult, type NextCueClientApi } from './api.ts'
+import { waitForRetry, type ApiResult, type DraftAheadClientApi } from './api.ts'
 
 export type WriteOutcome =
   | { readonly ok: true; readonly snapshot: SettingsSnapshot; readonly recoveredFromReload?: boolean }
@@ -42,8 +42,8 @@ function routeNoticeKey(sessionId: string, code: RouteFailureCode, route: ModelR
   return JSON.stringify([sessionId, code, route.provider, route.model])
 }
 
-export class NextCueClientStore {
-  private readonly api: NextCueClientApi
+export class DraftAheadClientStore {
+  private readonly api: DraftAheadClientApi
   private settings: SettingsSnapshot | null = null
   private loading = false
   private error: ApiFailure | 'host_error' | null = null
@@ -60,7 +60,7 @@ export class NextCueClientStore {
   private disposed = false
   private snapshotCache: ClientStoreSnapshot
 
-  constructor(api: NextCueClientApi) {
+  constructor(api: DraftAheadClientApi) {
     this.api = api
     this.snapshotCache = this.buildSnapshot()
   }
@@ -221,9 +221,9 @@ export class NextCueClientStore {
     return run
   }
 
-  async writeSection<K extends keyof NextCueConfig>(
+  async writeSection<K extends keyof DraftAheadConfig>(
     section: K,
-    value: NextCueConfig[K],
+    value: DraftAheadConfig[K],
     policyRev?: string,
   ): Promise<WriteOutcome> {
     if (this.disposed) return { ok: false, failure: null }
@@ -241,7 +241,7 @@ export class NextCueClientStore {
       policyRev: rev,
       section,
       value,
-    } as Extract<Parameters<NextCueClientApi['writeSettings']>[0], { op: 'write' }>, this.lifetime.signal)
+    } as Extract<Parameters<DraftAheadClientApi['writeSettings']>[0], { op: 'write' }>, this.lifetime.signal)
 
     if (this.disposed) return { ok: false, failure: null }
 
@@ -303,7 +303,7 @@ export class NextCueClientStore {
 
     let snapshot = current
     if (!snapshot.config.privacy.authorizedProviders.includes(provider)) {
-      const nextPrivacy: NextCueConfig['privacy'] = {
+      const nextPrivacy: DraftAheadConfig['privacy'] = {
         ...snapshot.config.privacy,
         authorizedProviders: [...snapshot.config.privacy.authorizedProviders, provider],
       }

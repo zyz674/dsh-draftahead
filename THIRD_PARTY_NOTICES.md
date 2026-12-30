@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-**NextCue (`dsh-nextcue`)** is licensed under the [MIT License](LICENSE).
+**DraftAhead (`dsh-draftahead`)** is licensed under the [MIT License](LICENSE).
 
 This document lists all third-party packages declared in [`package.json`](package.json), their licenses, and whether they are bundled into the published build artifacts (`dist/host.js` and `dist/client.js`).
 

@@ -17,7 +17,7 @@ await build({
 const client = await build({
   ...shared,
   entryPoints: ['src/client/index.ts'],
-  define: { __NEXTCUE_VERSION__: JSON.stringify(manifest.version) },
+  define: { __DRAFTAHEAD_VERSION__: JSON.stringify(manifest.version) },
   metafile: true,
   outfile: manifest.exports['./client'],
   platform: 'browser',

@@ -19,7 +19,7 @@ import type {
   MemorySnapshot,
   ModelChoice,
   ModelRef,
-  NextCueConfig,
+  DraftAheadConfig,
   PeriodStats,
   Permissions,
   PredictionFrame,
@@ -262,7 +262,7 @@ function isPermissions(value: unknown): value is Permissions {
   )
 }
 
-function isPrivacyConfig(value: unknown): value is NextCueConfig['privacy'] {
+function isPrivacyConfig(value: unknown): value is DraftAheadConfig['privacy'] {
   if (
     !isPlainObject(value) ||
     !hasExactKeys(value, ['mode', 'permissions', 'authorizedProviders', 'approvedFallbacks'])
@@ -309,7 +309,7 @@ function isPeriodLimit(value: unknown): boolean {
   return true
 }
 
-export function isBudget(value: unknown): value is NonNullable<NextCueConfig['local']['budget']> {
+export function isBudget(value: unknown): value is NonNullable<DraftAheadConfig['local']['budget']> {
   if (!isPlainObject(value) || !hasExactKeys(value, ['currency', 'day', 'month', 'alertFraction'])) {
     return false
   }
@@ -327,7 +327,7 @@ export function isBudget(value: unknown): value is NonNullable<NextCueConfig['lo
   return true
 }
 
-function isLocalConfig(value: unknown): value is NextCueConfig['local'] {
+function isLocalConfig(value: unknown): value is DraftAheadConfig['local'] {
   if (
     !isPlainObject(value) ||
     !hasExactKeys(value, [

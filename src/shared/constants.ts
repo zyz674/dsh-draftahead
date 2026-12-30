@@ -1,5 +1,5 @@
 // Type-only checks disappear from the Client bundle. No runtime imports.
-import type { NextCueApi, NextCueConfig, Platform, ShortcutAction } from './contracts.ts'
+import type { DraftAheadApi, DraftAheadConfig, Platform, ShortcutAction } from './contracts.ts'
 
 export const LIMITS = {
   debounceMs: 800,
@@ -48,7 +48,7 @@ export const DEFAULT_CONFIG = {
     authorizedProviders: [],
     approvedFallbacks: [],
   },
-} as const satisfies NextCueConfig
+} as const satisfies DraftAheadConfig
 
 export const TURN_PHASES = ['running', 'idle', 'latest_completed'] as const
 
@@ -70,11 +70,11 @@ export const OUTCOMES = [
 
 // All paths are exact owner-only POSTs. JSON except for successful predict.
 export const PATHS = {
-  turn: '/api/dsh-nextcue/v1/turn',
-  predict: '/api/dsh-nextcue/v1/predict',
-  settings: '/api/dsh-nextcue/v1/settings',
-  models: '/api/dsh-nextcue/v1/models',
-  memory: '/api/dsh-nextcue/v1/memory',
-  feedback: '/api/dsh-nextcue/v1/feedback',
-  stats: '/api/dsh-nextcue/v1/stats',
-} as const satisfies Record<keyof NextCueApi, `/api/dsh-nextcue/v1/${string}`>
+  turn: '/api/dsh-draftahead/v1/turn',
+  predict: '/api/dsh-draftahead/v1/predict',
+  settings: '/api/dsh-draftahead/v1/settings',
+  models: '/api/dsh-draftahead/v1/models',
+  memory: '/api/dsh-draftahead/v1/memory',
+  feedback: '/api/dsh-draftahead/v1/feedback',
+  stats: '/api/dsh-draftahead/v1/stats',
+} as const satisfies Record<keyof DraftAheadApi, `/api/dsh-draftahead/v1/${string}`>

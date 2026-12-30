@@ -51,11 +51,11 @@ import {
   computeTokenTotals,
   formatCostValue,
   isSafeManualRule,
-  NEXTCUE_VERSION,
+  DRAFTAHEAD_VERSION,
   parseBudgetFormValues,
   validateManualRuleInput,
 } from '../../src/client/settings-helpers.ts'
-import { NextCueClientStore } from '../../src/client/store.ts'
+import { DraftAheadClientStore } from '../../src/client/store.ts'
 import { safeRule } from '../../src/core/memory.ts'
 import { DEFAULT_CONFIG, DEFAULT_SHORTCUTS, PATHS } from '../../src/shared/constants.ts'
 import { delta, fixture, forever, headers, mainModel, ok, provider, request, stop, suggestion } from './fixture.mjs'
@@ -219,7 +219,7 @@ test('NDJSON decoder enforces all 6 RequestKey fields, exclusive terminal frames
 test('settings reads cannot undo a newer policy, resurrect a disposed store or overwrite a write', async () => {
   const snapshot = policyRev => ({ ok: true, data: { policyRev, config: structuredClone(DEFAULT_CONFIG), canEditLine: true } })
   const reads = []
-  const store = new NextCueClientStore({
+  const store = new DraftAheadClientStore({
     readSettings(signal) {
       const pending = Promise.withResolvers()
       reads.push({ ...pending, signal })
@@ -253,7 +253,7 @@ test('settings reads cannot undo a newer policy, resurrect a disposed store or o
 })
 
 test('notice dedupe stays bounded without repeating old route or budget notices', () => {
-  const store = new NextCueClientStore({})
+  const store = new DraftAheadClientStore({})
   const route = id => store.claimRouteNotice(id, 'provider_unauthorized', { provider: 'p', model: 'm' })
   for (let i = 0; i < 256; i++) {
     assert.equal(route(String(i)), true)
@@ -471,7 +471,7 @@ test('OverlayController integrated with real Host: auto edge, Tab insertText-onl
   const api = createClientApi(connectHostFetch(f, (path, init) => {
     calls.push({ path, body: JSON.parse(String(init.body)) })
   }))
-  const store = new NextCueClientStore(api)
+  const store = new DraftAheadClientStore(api)
   t.after(() => store.dispose())
 
   // Initial settings are disabled by default -> zero external model calls.
@@ -673,7 +673,7 @@ test('OverlayController integrated with real Host: auto edge, Tab insertText-onl
 test('Settings store enforces serial onboarding, handles canEditLine:false, stale refresh, and Loader reload recovery', async t => {
   // 1. canEditLine: false persists privacy grant while keeping line read-only.
   const fReadOnly = await fixture(t, { editable: false, enabled: false })
-  const storeRO = new NextCueClientStore(createClientApi(connectHostFetch(fReadOnly)))
+  const storeRO = new DraftAheadClientStore(createClientApi(connectHostFetch(fReadOnly)))
   t.after(() => storeRO.dispose())
   const resRO = await storeRO.enableAndAuthorizeProvider(provider)
   assert.equal(resRO.ok, true)
@@ -683,7 +683,7 @@ test('Settings store enforces serial onboarding, handles canEditLine:false, stal
 
   // 2. Concurrent external change -> 409 stale triggers refresh without blind overwrite.
   const fStale = await fixture(t, { enabled: true })
-  const storeStale = new NextCueClientStore(createClientApi(connectHostFetch(fStale)))
+  const storeStale = new DraftAheadClientStore(createClientApi(connectHostFetch(fStale)))
   t.after(() => storeStale.dispose())
   await storeStale.refreshSettings(true)
   const oldRev = storeStale.getSnapshot().settings.policyRev
@@ -700,7 +700,7 @@ test('Settings store enforces serial onboarding, handles canEditLine:false, stal
 
   // 3. Loader remount triggered by configEditor.edit returns 409 stale even though line write succeeded -> store re-reads and recovers cleanly.
   const fReload = await fixture(t, { enabled: false })
-  const storeReload = new NextCueClientStore(createClientApi(connectHostFetch(fReload)))
+  const storeReload = new DraftAheadClientStore(createClientApi(connectHostFetch(fReload)))
   t.after(() => storeReload.dispose())
   const origEdit = fReload.editor.edit
   fReload.editor.edit = async (...args) => {
@@ -715,7 +715,7 @@ test('Settings store enforces serial onboarding, handles canEditLine:false, stal
 })
 
 test('built Client releases slots, locale, styles, overlay listeners, observers, frames and pending requests', async () => {
-  const script = await readFile(new URL(import.meta.resolve('dsh-nextcue/client')), 'utf8')
+  const script = await readFile(new URL(import.meta.resolve('dsh-draftahead/client')), 'utf8')
   const registeredModules = []
   const listeners = new Set()
   const observers = new Set()
@@ -776,7 +776,7 @@ test('built Client releases slots, locale, styles, overlay listeners, observers,
     useMemo: compute => compute(),
     useCallback: fn => fn,
     createElement(type, props) {
-      if (props?.['data-nextcue-overlay']) props.ref.current = { closest: () => card }
+      if (props?.['data-draftahead-overlay']) props.ref.current = { closest: () => card }
       return { type, props }
     },
   }
@@ -836,17 +836,17 @@ test('built Client releases slots, locale, styles, overlay listeners, observers,
   }
 
   plugin.apply(mockCtx)
-  assert.deepEqual(localeRegs, [{ ns: 'dsh-nextcue', locales: ['en', 'zh'] }])
+  assert.deepEqual(localeRegs, [{ ns: 'dsh-draftahead', locales: ['en', 'zh'] }])
   assert.deepEqual(
     slotRegs.map(s => `${s.name}:${s.id}`).sort(),
-    ['conversation.input.overlay:nextcue-overlay', 'settings.section:nextcue'],
+    ['conversation.input.overlay:draftahead-overlay', 'settings.section:draftahead'],
   )
   assert.equal(slotSubs.length, 1)
   assert.equal(slotSubs[0].slotName, OVERLAY_SLOT_NAME)
   assert.equal(styles.size, 1)
 
-  const overlay = slotRegs.find(r => r.id === 'nextcue-overlay').component
-  const settings = slotRegs.find(r => r.id === 'nextcue').component
+  const overlay = slotRegs.find(r => r.id === 'draftahead-overlay').component
+  const settings = slotRegs.find(r => r.id === 'draftahead').component
   const before = settings({}).props.key
   overlay({
     sessionId: 'session-A', useInput: select => select({}), useSession: select => select({ running: false }),
@@ -902,7 +902,7 @@ test('Phase 2 draft continuation: 800ms debounce, >=3 grapheme threshold, whites
     }
     return baseFetch(path, init)
   })
-  const store = new NextCueClientStore(api)
+  const store = new DraftAheadClientStore(api)
   t.after(() => store.dispose())
   await store.refreshSettings(true)
 
@@ -1401,7 +1401,7 @@ test('Phase 2 partial acceptance: platform keymap, pendingSelfInsert seamless re
   const f = await fixture(t, { enabled: true })
   await f.enableDraft()
   const api = createClientApi(connectHostFetch(f))
-  const store = new NextCueClientStore(api)
+  const store = new DraftAheadClientStore(api)
   t.after(() => store.dispose())
   await store.refreshSettings(true)
 
@@ -1637,7 +1637,7 @@ test('Custom shortcut validation: blocks send/dangerous keys & self-conflicts, s
 
   // Real Host accepts validated custom shortcut, null unbind, and custom performance params.
   const f = await fixture(t, { enabled: true })
-  const store = new NextCueClientStore(createClientApi(connectHostFetch(f)))
+  const store = new DraftAheadClientStore(createClientApi(connectHostFetch(f)))
   t.after(() => store.dispose())
   await store.refreshSettings(true)
   const local = structuredClone(store.getSnapshot().settings.config.local)
@@ -1653,7 +1653,7 @@ test('Custom shortcut validation: blocks send/dangerous keys & self-conflicts, s
 
 test('Read-only plugin conflict detection classifies all 4 honest states + none without probing third-party APIs', async () => {
   const officialBuiltinSlots = [
-    { options: { id: 'nextcue-overlay' }, module: 'dsh-nextcue' },
+    { options: { id: 'draftahead-overlay' }, module: 'dsh-draftahead' },
     { options: { id: 'slash-menu' }, module: '@deepseek-ai/dsh-client-ui-input-trigger' },
     { options: { id: 'command-popup' }, module: '@deepseek-ai/dsh-client-ui-commands' },
     { options: { id: 'feedback-dialog' }, module: '@deepseek-ai/dsh-client-ui-message-feedback' },
@@ -1665,7 +1665,7 @@ test('Read-only plugin conflict detection classifies all 4 honest states + none 
   assert.deepEqual(
     evaluatePluginConflicts({
       inventoryStatus: 'ready',
-      inventoryEntries: [{ entryId: 'nextcue', moduleName: 'dsh-nextcue', enabled: true, fiberPhase: 'active' }],
+      inventoryEntries: [{ entryId: 'draftahead', moduleName: 'dsh-draftahead', enabled: true, fiberPhase: 'active' }],
       slotEntries: officialBuiltinSlots,
     }),
     { kind: 'none', evidence: [] },
@@ -1910,7 +1910,7 @@ test('Phase 3–4 /feedback FIFO queue: first-paint shown dedupe, non-blocking a
     }
     return baseFetch(path, init)
   })
-  const store = new NextCueClientStore(api)
+  const store = new DraftAheadClientStore(api)
   t.after(() => store.dispose())
   await store.refreshSettings(true)
 
@@ -2189,7 +2189,7 @@ test('Phase 4 BudgetPaused: 429 suspend + once-per-session notice + sticky acros
     return baseFetch(path, init)
   })
 
-  const store = new NextCueClientStore(api)
+  const store = new DraftAheadClientStore(api)
   t.after(() => store.dispose())
   await store.refreshSettings(true)
 
@@ -2379,9 +2379,9 @@ test('Phase 4 BudgetPaused: 429 suspend + once-per-session notice + sticky acros
 
 test('Phase 3–4 settings helpers & real Host privacy/memory isolation: honest unknown cost/rate, non-expanding mode switches, strict preserves disk cards, no-session project guard', async t => {
   // Raw TS has no esbuild define. Only the two official plain-text destinations are allowed.
-  assert.equal(NEXTCUE_VERSION, 'dev')
+  assert.equal(DRAFTAHEAD_VERSION, 'dev')
   assert.deepEqual(Object.keys(ZH_DICT).sort(), Object.keys(EN_DICT).sort())
-  const repo = 'https://github.com/zyz674/dsh-nextcue'
+  const repo = 'https://github.com/zyz674/dsh-draftahead'
   for (const dict of [ZH_DICT, EN_DICT]) {
     assert.deepEqual(dict['about.advanced.body'].match(/https?:\/\/[^\s。]+/g), [repo, repo + '/issues'])
   }
@@ -2507,7 +2507,7 @@ test('Phase 3–4 settings helpers & real Host privacy/memory isolation: honest 
   const f = await fixture(t, { enabled: true })
   f.state.workspace = { id: 'ws-alpha' }
   const api = createClientApi(connectHostFetch(f))
-  const store = new NextCueClientStore(api)
+  const store = new DraftAheadClientStore(api)
   t.after(() => store.dispose())
   await store.refreshSettings(true)
   assert.equal(store.getSnapshot().lastActiveSessionId, null)

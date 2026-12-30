@@ -7,7 +7,7 @@ import type {
   ApiFailure,
   FeedbackRequest,
   ModelRef,
-  NextCueConfig,
+  DraftAheadConfig,
   PredictionGuard,
   PredictionState,
   Preview,
@@ -15,10 +15,10 @@ import type {
   RouteFailureCode,
   TurnAnchor,
 } from '../shared/contracts.ts'
-import type { NextCueClientApi } from './api.ts'
+import type { DraftAheadClientApi } from './api.ts'
 import type { SafeInputActions, TokenSpan } from './dsh.ts'
 import { isRouteFailure } from './guards.ts'
-import type { NextCueClientStore } from './store.ts'
+import type { DraftAheadClientStore } from './store.ts'
 
 export type RouteStatusNotice = {
   readonly code: RouteFailureCode
@@ -84,14 +84,14 @@ function createViewId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()
   }
-  return `nextcue-view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  return `draftahead-view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 function createRequestId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()
   }
-  return `nextcue-req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  return `draftahead-req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 function sameSpan(a: TokenSpan, b: TokenSpan): boolean {
@@ -115,8 +115,8 @@ export function normalizeDraftForComparison(draft: string): string {
 
 export class NextMessageOverlayController {
   readonly viewId: string
-  private readonly api: NextCueClientApi
-  private readonly store: NextCueClientStore
+  private readonly api: DraftAheadClientApi
+  private readonly store: DraftAheadClientStore
   private readonly getEnv: () => OverlayEnvironment
   private readonly getNow: () => Date
   private readonly listeners = new Set<() => void>()
@@ -161,8 +161,8 @@ export class NextMessageOverlayController {
   }
 
   constructor(
-    api: NextCueClientApi,
-    store: NextCueClientStore,
+    api: DraftAheadClientApi,
+    store: DraftAheadClientStore,
     getEnv: () => OverlayEnvironment,
     viewId?: string,
     getNow?: () => Date,
@@ -206,7 +206,7 @@ export class NextMessageOverlayController {
     }
   }
 
-  private isNextMessagePolicyEligible(config: NextCueConfig | undefined): boolean {
+  private isNextMessagePolicyEligible(config: DraftAheadConfig | undefined): boolean {
     return !!(
       config &&
       config.line.enabled &&
@@ -215,7 +215,7 @@ export class NextMessageOverlayController {
     )
   }
 
-  private isDraftPolicyEligible(config: NextCueConfig | undefined): boolean {
+  private isDraftPolicyEligible(config: DraftAheadConfig | undefined): boolean {
     return !!(
       config &&
       config.line.enabled &&
@@ -225,7 +225,7 @@ export class NextMessageOverlayController {
     )
   }
 
-  private isModePolicyEligible(config: NextCueConfig | undefined, mode: PredictionOriginMode): boolean {
+  private isModePolicyEligible(config: DraftAheadConfig | undefined, mode: PredictionOriginMode): boolean {
     return mode === 'next_message'
       ? this.isNextMessagePolicyEligible(config)
       : this.isDraftPolicyEligible(config)
@@ -934,7 +934,7 @@ export class NextMessageOverlayController {
 
   private beginRunningTurn(
     env: OverlayEnvironment,
-    config: NextCueConfig | undefined,
+    config: DraftAheadConfig | undefined,
     policyRev: string | undefined,
   ): void {
     this.runningEdgeEpoch += 1
@@ -1384,7 +1384,7 @@ export class NextMessageOverlayController {
   }
 
   private finalizePredictionStream(
-    res: Awaited<ReturnType<NextCueClientApi['predictNextMessage']>>,
+    res: Awaited<ReturnType<DraftAheadClientApi['predictNextMessage']>>,
     gen: number,
     guard: PredictionGuard,
     controller: AbortController,

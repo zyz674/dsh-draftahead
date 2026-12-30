@@ -1,6 +1,6 @@
-# Contributing to NextCue (`dsh-nextcue`)
+# Contributing to DraftAhead (`dsh-draftahead`)
 
-Thank you for your interest in contributing to **NextCue**! Before opening a pull request or issue, please read the guidelines below to keep the plugin safe, auditable, and strictly compatible with DeepSeek Harness (DSH).
+Thank you for your interest in contributing to **DraftAhead**! Before opening a pull request or issue, please read the guidelines below to keep the plugin safe, auditable, and strictly compatible with DeepSeek Harness (DSH).
 
 ---
 
@@ -13,8 +13,8 @@ Thank you for your interest in contributing to **NextCue**! Before opening a pul
 Clone and install dependencies:
 
 ```bash
-git clone https://github.com/zyz674/dsh-nextcue.git
-cd dsh-nextcue
+git clone https://github.com/zyz674/dsh-draftahead.git
+cd dsh-draftahead
 npm install
 ```
 
@@ -30,7 +30,7 @@ npm install
 | `src/shared/` | Shared contracts (`contracts.ts`), constants (`constants.ts`), and `Intl.Segmenter` chunker (`chunker.ts`) |
 | `tests/unit/` | Unit, scaffold, Host/Core, and Client integration tests |
 | `tests/eval/` | Deterministic offline AC-13 evaluation suite |
-| `assets/` | Original NextCue brand raster assets (PNG only) |
+| `assets/` | Original DraftAhead brand raster assets (PNG only) |
 | `docs/` | Interface specs, architecture contracts, runtime prompts, demos, and handoff records |
 
 ### Client Zero-Dependency Bundle Rule

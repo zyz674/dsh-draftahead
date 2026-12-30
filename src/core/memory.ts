@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { LIMITS, RuleProposalSchema, type Distillation, type FeedbackEvent,
-  type MemoryCard, type NextCueConfig } from '../shared/contracts.ts'
+  type MemoryCard, type DraftAheadConfig } from '../shared/contracts.ts'
 import { normalized, safeRule } from '../shared/rules.ts'
 import { redact } from './redact.ts'
 import { similar } from './stream.ts'
@@ -9,7 +9,7 @@ export { safeRule }
 
 type Scope = MemoryCard['scope']
 
-export function learningAllowed({ line, local, privacy }: NextCueConfig) {
+export function learningAllowed({ line, local, privacy }: DraftAheadConfig) {
   return line.enabled && privacy.mode !== 'strict' && privacy.permissions.feedbackLearning && !local.learningPaused
 }
 

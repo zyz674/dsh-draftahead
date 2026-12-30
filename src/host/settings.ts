@@ -6,7 +6,7 @@ import { dshPath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { z } from 'zod'
 import {
   DEFAULT_CONFIG, LineConfigSchema, LocalConfigSchema, PrivacySchema,
-  type NextCueConfig, type SettingsRequest, type SettingsSnapshot,
+  type DraftAheadConfig, type SettingsRequest, type SettingsSnapshot,
 } from '../shared/contracts.ts'
 import type { Host } from './dsh.ts'
 import { identifier, parse, reject } from './http.ts'
@@ -19,7 +19,7 @@ export const settingsSchema = z.union([
   z.strictObject({ ...write, section: z.literal('privacy'), value: PrivacySchema }),
 ])
 
-function checkSettings({ line, local, privacy }: NextCueConfig) {
+function checkSettings({ line, local, privacy }: DraftAheadConfig) {
   if (line.route.kind === 'fixed') {
     parse(identifier, line.route.provider)
     parse(identifier, line.route.model)
@@ -57,12 +57,12 @@ function locations(profile: Host['profileContext']) {
   const segment = encodeURIComponent(profile.name)
   return {
     partition: { dataRoot: dshPath({ category: 'data', dshHome }), profile: profile.name },
-    local: dshPath({ category: 'config', dshHome }, 'dsh-nextcue', segment, 'local.json'),
-    privacy: dshPath({ category: 'data', dshHome }, 'dsh-nextcue', segment, 'privacy.json'),
-    memory: dshPath({ category: 'data', dshHome }, 'dsh-nextcue', segment, 'memory'),
+    local: dshPath({ category: 'config', dshHome }, 'dsh-draftahead', segment, 'local.json'),
+    privacy: dshPath({ category: 'data', dshHome }, 'dsh-draftahead', segment, 'privacy.json'),
+    memory: dshPath({ category: 'data', dshHome }, 'dsh-draftahead', segment, 'memory'),
     stats: {
-      ledger: dshPath({ category: 'data', dshHome }, 'dsh-nextcue', segment, 'ledger.json'),
-      display: dshPath({ category: 'state', dshHome }, 'dsh-nextcue', segment, 'stats.json'),
+      ledger: dshPath({ category: 'data', dshHome }, 'dsh-draftahead', segment, 'ledger.json'),
+      display: dshPath({ category: 'state', dshHome }, 'dsh-draftahead', segment, 'stats.json'),
     },
   }
 }
@@ -104,7 +104,7 @@ export function createSettings(ctx: Host, row: Record<string, unknown>, invalida
   const paths = locations(Object.hasOwn(ctx, 'profileContext') ? ctx.profileContext : ctx.get?.('profileContext'))
   const lifetime = new AbortController()
   let policyRev: string = randomUUID()
-  let config: NextCueConfig | undefined
+  let config: DraftAheadConfig | undefined
   let writing = false
   let saving: Promise<void> | undefined
 

@@ -1,6 +1,6 @@
-# NextCue（`dsh-nextcue`）运行期核心 LLM Prompt 工程与质量评测规范
+# DraftAhead（`dsh-draftahead`）运行期核心 LLM Prompt 工程与质量评测规范
 
-> 本文件定义 NextCue 插件内部调 LLM 所用的全部运行期提示词、流式协议、确定性辅助算法及离线黄金评测集规范，供 Codex 落地实现至 `src/core/prompts/` 与 `tests/eval/`。
+> 本文件定义 DraftAhead 插件内部调 LLM 所用的全部运行期提示词、流式协议、确定性辅助算法及离线黄金评测集规范，供 Codex 落地实现至 `src/core/prompts/` 与 `tests/eval/`。
 
 ---
 
@@ -62,7 +62,7 @@ flowchart TD
 ### System Prompt
 
 ```text
-You are NextCue, an invisible next-message input predictor inside DeepSeek Harness (an AI coding & workflow agent).
+You are DraftAhead, an invisible next-message input predictor inside DeepSeek Harness (an AI coding & workflow agent).
 Your job is to predict 0 to {{max_candidates}} genuinely distinct, concise next messages that the USER is most likely to type and send next.
 
 ### Priority Hierarchy (STRICT — higher ALWAYS overrides lower)
@@ -132,7 +132,7 @@ Predict 0 to {{max_candidates}} distinct next messages in strict NDJSON.
 ### System Prompt
 
 ```text
-You are NextCue, an inline draft autocomplete engine inside DeepSeek Harness.
+You are DraftAhead, an inline draft autocomplete engine inside DeepSeek Harness.
 The user is actively typing a message and paused with the cursor at the end of the draft.
 Predict 0 to {{max_candidates}} natural SUFFIX continuations that directly append after the exact end of `<draft>`.
 
@@ -165,7 +165,7 @@ The user paused at the very end of the draft below. Return ONLY the continuation
 ### System Prompt
 
 ```text
-You are NextCue's local preference distiller.
+You are DraftAhead's local preference distiller.
 Analyze a batch of anonymized user prediction feedback records (predicted text vs. final edited text sent by the user) to propose concise, durable user communication or workflow preferences.
 
 ### Safety & Anti-Overfitting Guardrails (STRICT)

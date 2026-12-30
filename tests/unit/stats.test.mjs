@@ -19,8 +19,8 @@ const budget = (day = {}, month = {}, alertFraction = 0.5) => ({
 })
 const configure = async (f, value) => ok(f.write(await f.read(), 'local', { budget: value }))
 const stats = (f, op = 'read') => ok(f.post('stats', { op }))
-const ledger = f => join(f.home, 'data', 'dsh-nextcue', 'default', 'ledger.json')
-const display = f => join(f.home, 'state', 'dsh-nextcue', 'default', 'stats.json')
+const ledger = f => join(f.home, 'data', 'dsh-draftahead', 'default', 'ledger.json')
+const display = f => join(f.home, 'state', 'dsh-draftahead', 'default', 'stats.json')
 const snapshot = usage => ({ type: 'usage', usage })
 const predict = async f => frames(f.post('predict', await f.manual()))
 const paused = async response => {

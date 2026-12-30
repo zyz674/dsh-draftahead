@@ -29,8 +29,8 @@ export type ConflictReport = {
 
 export const OVERLAY_SLOT_NAME = 'conversation.input.overlay'
 
-const SELF_MODULE = 'dsh-nextcue'
-const SELF_SLOT_ID = 'nextcue-overlay'
+const SELF_MODULE = 'dsh-draftahead'
+const SELF_SLOT_ID = 'draftahead-overlay'
 
 // Verified official DSH 0.4.0-rc.1 built-in overlays (non-prediction UI menus/notices).
 const BUILTIN_OVERLAY_IDS = new Set([

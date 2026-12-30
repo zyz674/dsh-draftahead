@@ -1,7 +1,7 @@
-import type { Cost, LedgerEntry, NextCueConfig, PeriodStats, Reading, TokenUsage } from '../shared/contracts.ts'
+import type { Cost, LedgerEntry, DraftAheadConfig, PeriodStats, Reading, TokenUsage } from '../shared/contracts.ts'
 
 const fields = ['inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens'] as const
-type Budget = NextCueConfig['local']['budget']
+type Budget = DraftAheadConfig['local']['budget']
 type Charges = Pick<LedgerEntry, 'usage' | 'cost'>
 type Price = { verified: true; currency: string; perMillion: Record<keyof TokenUsage, number> }
 

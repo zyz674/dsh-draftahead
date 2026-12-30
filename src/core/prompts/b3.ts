@@ -2,7 +2,7 @@ import { DistillationSchema, type FeedbackEvent, type MemoryCard } from '../../s
 import { redact } from '../redact.ts'
 import { estimate, safe } from './context.ts'
 
-const system = `You are NextCue's local preference distiller.
+const system = `You are DraftAhead's local preference distiller.
 Analyze a batch of anonymized user prediction feedback records (predicted text vs. final edited text sent by the user) to propose concise, durable user communication or workflow preferences.
 
 ### Safety & Anti-Overfitting Guardrails (STRICT)

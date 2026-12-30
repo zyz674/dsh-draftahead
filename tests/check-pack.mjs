@@ -5,7 +5,7 @@ const { version } = JSON.parse(await readFile(new URL('../package.json', import.
 const packages = JSON.parse(await readFile(process.argv[2], 'utf8'))
 assert.equal(packages.length, 1)
 const [pkg] = packages
-assert.equal(pkg.filename, `dsh-nextcue-${version}.tgz`)
+assert.equal(pkg.filename, `dsh-draftahead-${version}.tgz`)
 const allowed = [
   'package.json', 'LICENSE', 'README.md', 'README.zh-CN.md', 'THIRD_PARTY_NOTICES.md',
   'cordis.patch.yml', 'dist/host.js', 'dist/client.js',

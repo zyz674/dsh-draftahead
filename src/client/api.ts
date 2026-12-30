@@ -1,4 +1,4 @@
-// Same-origin Fetch transport for all 7 NextCue exact POST endpoints (Phases 1–4).
+// Same-origin Fetch transport for all 7 DraftAhead exact POST endpoints (Phases 1–4).
 // Never logs session content, config, or raw responses to console.
 import { LIMITS, PATHS } from '../shared/constants.ts'
 import type {
@@ -36,7 +36,7 @@ export type PredictStartResult =
   | { readonly ok: true; readonly result: StreamResult }
   | { readonly ok: false; readonly status: number; readonly failure: ApiFailure | null; readonly aborted?: boolean }
 
-export interface NextCueClientApi {
+export interface DraftAheadClientApi {
   readSettings(signal?: AbortSignal): Promise<ApiResult<SettingsSnapshot>>
   writeSettings(request: Extract<SettingsRequest, { op: 'write' }>, signal?: AbortSignal): Promise<ApiResult<SettingsSnapshot>>
   fetchModels(sessionId?: string, signal?: AbortSignal): Promise<ApiResult<{ current: ModelChoice | null; choices: ModelChoice[] }>>
@@ -195,7 +195,7 @@ export function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
-export function createClientApi(fetchImpl?: FetchLike, lifetime?: AbortSignal): NextCueClientApi {
+export function createClientApi(fetchImpl?: FetchLike, lifetime?: AbortSignal): DraftAheadClientApi {
   const doFetch: FetchLike = fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
 
   // Cover both the initial fetch and decoding. A disconnected bridge may never return headers.

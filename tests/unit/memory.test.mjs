@@ -14,7 +14,7 @@ const save = (f, target, policyRev, rule, extra) =>
   f.post('memory', { op: 'save', ...target, rule, enabled: true, policyRev, ...extra })
 const authorize = (f, policyRev, ...historySessionIds) =>
   f.post('memory', { op: 'authorize_history', policyRev, sessionId: 'session', historySessionIds })
-const root = f => join(f.home, 'data', 'dsh-nextcue', encodeURIComponent(f.ctx.profileContext.name), 'memory')
+const root = f => join(f.home, 'data', 'dsh-draftahead', encodeURIComponent(f.ctx.profileContext.name), 'memory')
 const prompt = f => f.state.calls.at(-1).messages[0].content[0].text
 const strict = { mode: 'strict', permissions: {
   sessionContext: true, globalPreferences: false, projectPreferences: false, draft: false,

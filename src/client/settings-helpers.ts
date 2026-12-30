@@ -1,9 +1,9 @@
-// Pure zero-dependency helpers for NextCue 7-section native settings UI:
+// Pure zero-dependency helpers for DraftAhead 7-section native settings UI:
 // manual rule validation, non-expanding privacy mode transitions, honest token/cost/acceptance formatting,
 // and strict budget form parsing.
 import type {
   Cost,
-  NextCueConfig,
+  DraftAheadConfig,
   PeriodStats,
   PrivacyMode,
   Reading,
@@ -14,9 +14,9 @@ import { safeRule as isSafeManualRule } from '../shared/rules.ts'
 
 export { isSafeManualRule }
 
-declare const __NEXTCUE_VERSION__: string
-export const NEXTCUE_VERSION = typeof __NEXTCUE_VERSION__ === 'string' ? __NEXTCUE_VERSION__ : 'dev'
-export const NEXTCUE_LICENSE = 'MIT'
+declare const __DRAFTAHEAD_VERSION__: string
+export const DRAFTAHEAD_VERSION = typeof __DRAFTAHEAD_VERSION__ === 'string' ? __DRAFTAHEAD_VERSION__ : 'dev'
+export const DRAFTAHEAD_LICENSE = 'MIT'
 export const MAX_MANUAL_RULE_CHARS = 512
 
 export type ManualRuleValidationError =
@@ -47,9 +47,9 @@ export function validateManualRuleInput(
  * Switching to standard or personalized keeps every permission at its current value.
  */
 export function buildPrivacyForMode(
-  current: NextCueConfig['privacy'],
+  current: DraftAheadConfig['privacy'],
   nextMode: PrivacyMode,
-): NextCueConfig['privacy'] {
+): DraftAheadConfig['privacy'] {
   if (nextMode === 'strict') {
     return {
       mode: 'strict',
@@ -177,7 +177,7 @@ export type BudgetFormValues = {
   readonly alertFraction: string
 }
 
-export function budgetToFormValues(budget: NextCueConfig['local']['budget']): BudgetFormValues {
+export function budgetToFormValues(budget: DraftAheadConfig['local']['budget']): BudgetFormValues {
   if (!budget) {
     return {
       currency: 'USD',
@@ -224,7 +224,7 @@ function parseNullablePositiveNumber(raw: string): { ok: true; value: number | n
 export function parseBudgetFormValues(
   form: BudgetFormValues,
 ):
-  | { readonly ok: true; readonly budget: NonNullable<NextCueConfig['local']['budget']> }
+  | { readonly ok: true; readonly budget: NonNullable<DraftAheadConfig['local']['budget']> }
   | { readonly ok: false; readonly error: BudgetFormError } {
   const currency = form.currency.trim()
   if (!/^[A-Z]{3}$/.test(currency)) {

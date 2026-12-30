@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { redact } from '../core/redact.ts'
-import type { ModelChoice, ModelRef, NextCueConfig } from '../shared/contracts.ts'
+import type { ModelChoice, ModelRef, DraftAheadConfig } from '../shared/contracts.ts'
 import type { Controls, Host, ModelInfo, Session } from './dsh.ts'
 import { identifier, Refusal, reject } from './http.ts'
 
@@ -66,7 +66,7 @@ export async function listModels(ctx: Host, session: Session | undefined, signal
   return { current, choices }
 }
 
-export function routeFor(ctx: Host, session: Session, config: NextCueConfig): ModelRef {
+export function routeFor(ctx: Host, session: Session, config: DraftAheadConfig): ModelRef {
   const source = config.line.route
   const route = source.kind === 'fixed' ? { provider: source.provider, model: source.model } : currentModel(ctx, session)
   if (!route) reject('unavailable')
@@ -76,7 +76,7 @@ export function routeFor(ctx: Host, session: Session, config: NextCueConfig): Mo
   return route
 }
 
-export async function prepare(ctx: Host, route: ModelRef, privacy: NextCueConfig['privacy'],
+export async function prepare(ctx: Host, route: ModelRef, privacy: DraftAheadConfig['privacy'],
   controls: Controls & { maxTokens: number }, inputTokens: number, signal: AbortSignal) {
   async function attempt(target: ModelRef) {
     signal.throwIfAborted()

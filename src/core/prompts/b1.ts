@@ -1,7 +1,7 @@
 import type { SessionContext } from '../session.ts'
 import { buildPrompt, type AuthorizedContext } from './context.ts'
 
-const template = `You are NextCue, an invisible next-message input predictor inside DeepSeek Harness (an AI coding & workflow agent).
+const template = `You are DraftAhead, an invisible next-message input predictor inside DeepSeek Harness (an AI coding & workflow agent).
 Your job is to predict 0 to {{max_candidates}} genuinely distinct, concise next messages that the USER is most likely to type and send next.
 
 ### Priority Hierarchy (STRICT — higher ALWAYS overrides lower)

@@ -1,4 +1,4 @@
-// Complete 7-section single-page native settings.section ('nextcue', Phases 1–4):
+// Complete 7-section single-page native settings.section ('draftahead', Phases 1–4):
 // 1. General  2. Models & Performance  3. Personalization  4. Shortcuts
 // 5. Usage & Budget  6. Privacy & Data  7. About
 import React from './react.ts'
@@ -8,14 +8,14 @@ import type {
   LineConfig,
   MemoryCard,
   ModelChoice,
-  NextCueConfig,
+  DraftAheadConfig,
   Permissions,
   Platform,
   PrivacyMode,
   ShortcutAction,
   Statistics,
 } from '../shared/contracts.ts'
-import { waitForRetry, type ApiResult, type NextCueClientApi } from './api.ts'
+import { waitForRetry, type ApiResult, type DraftAheadClientApi } from './api.ts'
 import type { PluginConflictMonitor } from './conflicts.ts'
 import type {
   LocaleTranslate,
@@ -37,13 +37,13 @@ import {
   computeTokenTotals,
   formatCostValue,
   formatTokenReading,
-  NEXTCUE_LICENSE,
-  NEXTCUE_VERSION,
+  DRAFTAHEAD_LICENSE,
+  DRAFTAHEAD_VERSION,
   parseBudgetFormValues,
   validateManualRuleInput,
   type BudgetFormValues,
 } from './settings-helpers.ts'
-import type { ClientStoreSnapshot, NextCueClientStore } from './store.ts'
+import type { ClientStoreSnapshot, DraftAheadClientStore } from './store.ts'
 
 type BannerState =
   | { readonly kind: 'info'; readonly text: string }
@@ -120,10 +120,10 @@ export function eligibleFallbacksFor(
 }
 
 function budgetBadgeClass(status: Statistics['day']['budget']): string {
-  if (status === 'paused') return 'nextcue-badge nextcue-badge-danger'
-  if (status === 'warning' || status === 'unknown') return 'nextcue-badge nextcue-badge-warn'
-  if (status === 'active') return 'nextcue-badge nextcue-badge-ok'
-  return 'nextcue-badge'
+  if (status === 'paused') return 'draftahead-badge draftahead-badge-danger'
+  if (status === 'warning' || status === 'unknown') return 'draftahead-badge draftahead-badge-warn'
+  if (status === 'active') return 'draftahead-badge draftahead-badge-ok'
+  return 'draftahead-badge'
 }
 
 export type SettingsViewServices = {
@@ -132,12 +132,12 @@ export type SettingsViewServices = {
 }
 
 export function createSettingsView(
-  api: NextCueClientApi,
-  store: NextCueClientStore,
+  api: DraftAheadClientApi,
+  store: DraftAheadClientStore,
   fallbackTranslator?: LocaleTranslate,
   services?: SettingsViewServices,
 ) {
-  return function NextCueSettingsView(props: SettingsSectionStandardProps) {
+  return function DraftAheadSettingsView(props: SettingsSectionStandardProps) {
     const storeSnap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
     // A different session must not inherit the previous project's cards, checkboxes or pending edits.
     return <SettingsPanel key={JSON.stringify(storeSnap.lastActiveSessionId)} {...props} storeSnap={storeSnap} />
@@ -465,7 +465,7 @@ export function createSettingsView(
     }
 
     const writeLocalConfig = async (
-      nextLocal: NextCueConfig['local'],
+      nextLocal: DraftAheadConfig['local'],
       opts?: { readonly refreshAfterStats?: boolean; readonly refreshAfterMemory?: boolean },
     ) => {
       if (!config || busy) return false
@@ -491,7 +491,7 @@ export function createSettingsView(
     }
 
     const writePrivacyConfig = async (
-      nextPrivacy: NextCueConfig['privacy'],
+      nextPrivacy: DraftAheadConfig['privacy'],
       opts?: { readonly refreshAfterMemory?: boolean },
     ) => {
       if (!config || busy) return false
@@ -682,12 +682,12 @@ export function createSettingsView(
       }
     }
 
-    const mutateMemory = (request: Parameters<NextCueClientApi['memory']>[0]) =>
+    const mutateMemory = (request: Parameters<DraftAheadClientApi['memory']>[0]) =>
       api.memory(request, view.current!.signal)
 
     const runMemoryMutation = async (
       scope: MemoryScopeTab | 'all',
-      execute: (policyRev: string) => ReturnType<NextCueClientApi['memory']>,
+      execute: (policyRev: string) => ReturnType<DraftAheadClientApi['memory']>,
       successText?: string,
     ): Promise<boolean> => {
       const { signal } = view.current!
@@ -931,7 +931,7 @@ export function createSettingsView(
       setShortcutAdvisory(validation.advisory)
       setRecordingAction(null)
 
-      const nextShortcuts: NextCueConfig['local']['shortcuts'] = {
+      const nextShortcuts: DraftAheadConfig['local']['shortcuts'] = {
         ...config.local.shortcuts,
         [selectedPlatform]: {
           ...platformBindings,
@@ -946,7 +946,7 @@ export function createSettingsView(
       setRecordingAction(null)
       setShortcutError(null)
       setShortcutAdvisory(null)
-      const nextShortcuts: NextCueConfig['local']['shortcuts'] = {
+      const nextShortcuts: DraftAheadConfig['local']['shortcuts'] = {
         ...config.local.shortcuts,
         [selectedPlatform]: {
           ...config.local.shortcuts[selectedPlatform],
@@ -961,7 +961,7 @@ export function createSettingsView(
       setRecordingAction(null)
       setShortcutError(null)
       setShortcutAdvisory(null)
-      const nextShortcuts: NextCueConfig['local']['shortcuts'] = {
+      const nextShortcuts: DraftAheadConfig['local']['shortcuts'] = {
         ...config.local.shortcuts,
         [selectedPlatform]: { ...DEFAULT_SHORTCUTS[selectedPlatform] },
       }
@@ -1027,7 +1027,7 @@ export function createSettingsView(
     const handleTogglePermission = async (perm: PermissionKey, checked: boolean) => {
       if (!config || busy) return
       if (config.privacy.mode === 'strict' && perm !== 'sessionContext') return
-      const nextPrivacy: NextCueConfig['privacy'] =
+      const nextPrivacy: DraftAheadConfig['privacy'] =
         config.privacy.mode === 'strict'
           ? {
               ...config.privacy,
@@ -1102,15 +1102,15 @@ export function createSettingsView(
       memoryTab === 'project' && (!activeSessionId || projectMemory.status !== 'ready')
 
     return (
-      <div className="nextcue-settings" data-nextcue-settings="true">
-        <div className="nextcue-settings-header">
+      <div className="draftahead-settings" data-draftahead-settings="true">
+        <div className="draftahead-settings-header">
           <div>
-            <h2 className="nextcue-settings-title">{t('header.title')}</h2>
-            <p className="nextcue-settings-subtitle">{t('header.subtitle')}</p>
+            <h2 className="draftahead-settings-title">{t('header.title')}</h2>
+            <p className="draftahead-settings-subtitle">{t('header.subtitle')}</p>
           </div>
           <button
             type="button"
-            className="nextcue-btn"
+            className="draftahead-btn"
             disabled={busy || storeSnap.loading}
             onClick={() => void loadAll()}
           >
@@ -1121,18 +1121,18 @@ export function createSettingsView(
         {/* Read-Only Competing Plugin Conflict Detection Banner */}
         {showConflictBanner && conflictKind !== 'none' && (
           <section
-            className={`nextcue-card ${
-              conflictKind === 'active_coexistence' ? 'nextcue-card-warn' : 'nextcue-card-notice'
+            className={`draftahead-card ${
+              conflictKind === 'active_coexistence' ? 'draftahead-card-warn' : 'draftahead-card-notice'
             }`}
             role="status"
-            data-nextcue-conflict-banner={conflictKind}
+            data-draftahead-conflict-banner={conflictKind}
           >
-            <h3 className="nextcue-card-title">{t(`conflict.banner.title.${conflictKind}`)}</h3>
-            <p className="nextcue-card-desc">{t(`conflict.banner.body.${conflictKind}`)}</p>
+            <h3 className="draftahead-card-title">{t(`conflict.banner.title.${conflictKind}`)}</h3>
+            <p className="draftahead-card-desc">{t(`conflict.banner.body.${conflictKind}`)}</p>
             {conflictEvidence.length > 0 && (
-              <div className="nextcue-pill-list">
+              <div className="draftahead-pill-list">
                 {conflictEvidence.map((item, idx) => (
-                  <span key={`${item.source}:${item.label}:${idx}`} className="nextcue-badge">
+                  <span key={`${item.source}:${item.label}:${idx}`} className="draftahead-badge">
                     {`${t('conflict.evidence.label')} (${item.source}): ${item.label}${
                       item.detail ? ` · ${item.detail}` : ''
                     }`}
@@ -1140,13 +1140,13 @@ export function createSettingsView(
                 ))}
               </div>
             )}
-            <div className="nextcue-row-wrap">
+            <div className="draftahead-row-wrap">
               {config?.line.enabled && (
                 <button
                   type="button"
-                  className="nextcue-btn"
+                  className="draftahead-btn"
                   disabled={!canEditLine || busy}
-                  data-nextcue-conflict-disable="true"
+                  data-draftahead-conflict-disable="true"
                   onClick={() => void writeLinePatch({ enabled: false })}
                 >
                   {canEditLine
@@ -1156,8 +1156,8 @@ export function createSettingsView(
               )}
               <button
                 type="button"
-                className="nextcue-btn"
-                data-nextcue-conflict-ignore="true"
+                className="draftahead-btn"
+                data-draftahead-conflict-ignore="true"
                 onClick={() => conflictMonitor?.dismiss()}
               >
                 {t('conflict.action.ignore')}
@@ -1169,22 +1169,22 @@ export function createSettingsView(
         {banner && (
           <div
             role="status"
-            className={`nextcue-feedback ${banner.kind === 'error' ? 'nextcue-feedback-error' : ''}`}
-            data-nextcue-feedback={banner.kind}
+            className={`draftahead-feedback ${banner.kind === 'error' ? 'draftahead-feedback-error' : ''}`}
+            data-draftahead-feedback={banner.kind}
           >
             {banner.text}
           </div>
         )}
 
         {!settings && storeSnap.loading && (
-          <div className="nextcue-card">
-            <p className="nextcue-card-desc">{t('status.loading')}</p>
+          <div className="draftahead-card">
+            <p className="draftahead-card-desc">{t('status.loading')}</p>
           </div>
         )}
 
         {!settings && !storeSnap.loading && storeSnap.error && (
-          <div className="nextcue-card nextcue-card-warn" role="alert">
-            <p className="nextcue-card-desc">
+          <div className="draftahead-card draftahead-card-warn" role="alert">
+            <p className="draftahead-card-desc">
               {storeSnap.error === 'host_error'
                 ? t('status.hostError')
                 : t('status.error', { code: storeSnap.error.code })}
@@ -1196,16 +1196,16 @@ export function createSettingsView(
           <>
             {/* One-Click Onboarding Card */}
             {needsOnboarding && (
-              <section className="nextcue-card nextcue-card-notice" data-nextcue-onboarding="true">
-                <h3 className="nextcue-card-title">{t('onboarding.title')}</h3>
-                <p className="nextcue-card-desc">{t('onboarding.desc')}</p>
+              <section className="draftahead-card draftahead-card-notice" data-draftahead-onboarding="true">
+                <h3 className="draftahead-card-title">{t('onboarding.title')}</h3>
+                <p className="draftahead-card-desc">{t('onboarding.desc')}</p>
                 <div>
                   {activeTargetModel ? (
                     <button
                       type="button"
-                      className="nextcue-btn nextcue-btn-primary"
+                      className="draftahead-btn draftahead-btn-primary"
                       disabled={busy}
-                      data-nextcue-onboarding-cta="true"
+                      data-draftahead-onboarding-cta="true"
                       onClick={() => void handleOneClickEnable()}
                     >
                       {busy
@@ -1215,7 +1215,7 @@ export function createSettingsView(
                           : t('onboarding.cta.readOnlyLine', { provider: activeTargetModel.provider })}
                     </button>
                   ) : (
-                    <span className="nextcue-row-desc">{t('onboarding.cta.noSession')}</span>
+                    <span className="draftahead-row-desc">{t('onboarding.cta.noSession')}</span>
                   )}
                 </div>
               </section>
@@ -1223,68 +1223,68 @@ export function createSettingsView(
 
             {/* Read-only Loader Line Banner */}
             {!canEditLine && (
-              <section className="nextcue-card nextcue-card-warn" data-nextcue-readonly-line="true">
-                <h3 className="nextcue-card-title">{t('readonly.banner.title')}</h3>
-                <p className="nextcue-card-desc">{t('readonly.banner.body')}</p>
+              <section className="draftahead-card draftahead-card-warn" data-draftahead-readonly-line="true">
+                <h3 className="draftahead-card-title">{t('readonly.banner.title')}</h3>
+                <p className="draftahead-card-desc">{t('readonly.banner.body')}</p>
               </section>
             )}
 
             {/* Section 1: General */}
-            <section className="nextcue-card" data-nextcue-section="general">
-              <h3 className="nextcue-card-title">{t('section.general')}</h3>
+            <section className="draftahead-card" data-draftahead-section="general">
+              <h3 className="draftahead-card-title">{t('section.general')}</h3>
 
-              <label className="nextcue-row">
-                <span className="nextcue-row-meta">
-                  <span className="nextcue-row-label">
+              <label className="draftahead-row">
+                <span className="draftahead-row-meta">
+                  <span className="draftahead-row-label">
                     {t('switch.enabled.label')}
-                    {!canEditLine && <span className="nextcue-badge">{t('readonly.badge')}</span>}
+                    {!canEditLine && <span className="draftahead-badge">{t('readonly.badge')}</span>}
                   </span>
-                  <span className="nextcue-row-desc">{t('switch.enabled.desc')}</span>
+                  <span className="draftahead-row-desc">{t('switch.enabled.desc')}</span>
                 </span>
                 <input
                   type="checkbox"
-                  className="nextcue-switch"
-                  data-nextcue-toggle="enabled"
+                  className="draftahead-switch"
+                  data-draftahead-toggle="enabled"
                   checked={config.line.enabled}
                   disabled={!canEditLine || busy}
                   onChange={e => void writeLinePatch({ enabled: e.target.checked })}
                 />
               </label>
 
-              <div className="nextcue-divider" />
+              <div className="draftahead-divider" />
 
-              <label className="nextcue-row">
-                <span className="nextcue-row-meta">
-                  <span className="nextcue-row-label">
+              <label className="draftahead-row">
+                <span className="draftahead-row-meta">
+                  <span className="draftahead-row-label">
                     {t('switch.nextMessage.label')}
-                    {!canEditLine && <span className="nextcue-badge">{t('readonly.badge')}</span>}
+                    {!canEditLine && <span className="draftahead-badge">{t('readonly.badge')}</span>}
                   </span>
-                  <span className="nextcue-row-desc">{t('switch.nextMessage.desc')}</span>
+                  <span className="draftahead-row-desc">{t('switch.nextMessage.desc')}</span>
                 </span>
                 <input
                   type="checkbox"
-                  className="nextcue-switch"
-                  data-nextcue-toggle="nextMessage"
+                  className="draftahead-switch"
+                  data-draftahead-toggle="nextMessage"
                   checked={config.line.nextMessage}
                   disabled={!canEditLine || busy}
                   onChange={e => void writeLinePatch({ nextMessage: e.target.checked })}
                 />
               </label>
 
-              <div className="nextcue-divider" />
+              <div className="draftahead-divider" />
 
-              <label className="nextcue-row">
-                <span className="nextcue-row-meta">
-                  <span className="nextcue-row-label">
+              <label className="draftahead-row">
+                <span className="draftahead-row-meta">
+                  <span className="draftahead-row-label">
                     {t('switch.draftContinuation.label')}
-                    {!canEditLine && <span className="nextcue-badge">{t('readonly.badge')}</span>}
+                    {!canEditLine && <span className="draftahead-badge">{t('readonly.badge')}</span>}
                   </span>
-                  <span className="nextcue-row-desc">{t('switch.draftContinuation.desc')}</span>
+                  <span className="draftahead-row-desc">{t('switch.draftContinuation.desc')}</span>
                 </span>
                 <input
                   type="checkbox"
-                  className="nextcue-switch"
-                  data-nextcue-toggle="draftContinuation"
+                  className="draftahead-switch"
+                  data-draftahead-toggle="draftContinuation"
                   checked={config.line.draftContinuation}
                   disabled={!canEditLine || busy}
                   onChange={e => void writeLinePatch({ draftContinuation: e.target.checked })}
@@ -1292,7 +1292,7 @@ export function createSettingsView(
               </label>
 
               {config.line.draftContinuation && !config.privacy.permissions.draft && (
-                <div className="nextcue-inline-note" data-nextcue-draft-hint="need-permission">
+                <div className="draftahead-inline-note" data-draftahead-draft-hint="need-permission">
                   <span>
                     {isStrictMode
                       ? t('switch.draftPairHint.strictLocked')
@@ -1301,9 +1301,9 @@ export function createSettingsView(
                   {!isStrictMode && (
                     <button
                       type="button"
-                      className="nextcue-btn nextcue-btn-sm"
+                      className="draftahead-btn draftahead-btn-sm"
                       disabled={busy}
-                      data-nextcue-grant-draft-now="true"
+                      data-draftahead-grant-draft-now="true"
                       onClick={() => void handleTogglePermission('draft', true)}
                     >
                       {t('switch.draftPairHint.grantNow')}
@@ -1312,30 +1312,30 @@ export function createSettingsView(
                 </div>
               )}
               {!config.line.draftContinuation && config.privacy.permissions.draft && (
-                <div className="nextcue-inline-note" data-nextcue-draft-hint="need-feature">
+                <div className="draftahead-inline-note" data-draftahead-draft-hint="need-feature">
                   {t('switch.draftPairHint.needFeature')}
                 </div>
               )}
 
-              <div className="nextcue-divider" />
+              <div className="draftahead-divider" />
 
-              <div className="nextcue-row">
-                <div className="nextcue-row-meta">
-                  <span className="nextcue-row-label">
+              <div className="draftahead-row">
+                <div className="draftahead-row-meta">
+                  <span className="draftahead-row-label">
                     {t('general.maxCandidates.label')}
-                    {!canEditLine && <span className="nextcue-badge">{t('readonly.badge')}</span>}
+                    {!canEditLine && <span className="draftahead-badge">{t('readonly.badge')}</span>}
                   </span>
-                  <span className="nextcue-row-desc">{t('general.maxCandidates.desc')}</span>
+                  <span className="draftahead-row-desc">{t('general.maxCandidates.desc')}</span>
                 </div>
-                <div className="nextcue-segmented">
+                <div className="draftahead-segmented">
                   {CANDIDATE_COUNTS.map(count => (
                     <button
                       key={count}
                       type="button"
-                      className={`nextcue-btn ${
-                        config.line.maxCandidates === count ? 'nextcue-btn-active' : ''
+                      className={`draftahead-btn ${
+                        config.line.maxCandidates === count ? 'draftahead-btn-active' : ''
                       }`}
-                      data-nextcue-max-candidates={count}
+                      data-draftahead-max-candidates={count}
                       disabled={!canEditLine || busy}
                       onClick={() => void writeLinePatch({ maxCandidates: count })}
                     >
@@ -1345,33 +1345,33 @@ export function createSettingsView(
                 </div>
               </div>
 
-              <details className="nextcue-details">
-                <summary className="nextcue-details-summary">{t('general.advanced.summary')}</summary>
-                <div className="nextcue-details-body">
-                  <div className="nextcue-row">
-                    <div className="nextcue-row-meta">
-                      <label className="nextcue-row-label" htmlFor="nextcue-debounce-ms">
+              <details className="draftahead-details">
+                <summary className="draftahead-details-summary">{t('general.advanced.summary')}</summary>
+                <div className="draftahead-details-body">
+                  <div className="draftahead-row">
+                    <div className="draftahead-row-meta">
+                      <label className="draftahead-row-label" htmlFor="draftahead-debounce-ms">
                         {t('general.debounceMs.label')}
-                        {!canEditLine && <span className="nextcue-badge">{t('readonly.badge')}</span>}
+                        {!canEditLine && <span className="draftahead-badge">{t('readonly.badge')}</span>}
                       </label>
-                      <span className="nextcue-row-desc">{t('general.debounceMs.desc')}</span>
+                      <span className="draftahead-row-desc">{t('general.debounceMs.desc')}</span>
                     </div>
-                    <div className="nextcue-row-wrap">
+                    <div className="draftahead-row-wrap">
                       <input
-                        id="nextcue-debounce-ms"
+                        id="draftahead-debounce-ms"
                         type="number"
                         min={1}
                         step={50}
-                        className="nextcue-input nextcue-input-sm"
-                        data-nextcue-input="debounceMs"
+                        className="draftahead-input draftahead-input-sm"
+                        data-draftahead-input="debounceMs"
                         value={debounceInput}
                         disabled={!canEditLine || busy}
                         onChange={e => setDebounceInput(e.target.value)}
                       />
                       <button
                         type="button"
-                        className="nextcue-btn"
-                        data-nextcue-save="debounceMs"
+                        className="draftahead-btn"
+                        data-draftahead-save="debounceMs"
                         disabled={!canEditLine || busy}
                         onClick={() => void handleSaveDebounce()}
                       >
@@ -1384,24 +1384,24 @@ export function createSettingsView(
             </section>
 
             {/* Section 2: Models & Performance */}
-            <section className="nextcue-card" data-nextcue-section="models">
-              <h3 className="nextcue-card-title">{t('section.model')}</h3>
+            <section className="draftahead-card" data-draftahead-section="models">
+              <h3 className="draftahead-card-title">{t('section.model')}</h3>
 
-              <div className="nextcue-row">
-                <div className="nextcue-row-meta">
-                  <span className="nextcue-row-label">
+              <div className="draftahead-row">
+                <div className="draftahead-row-meta">
+                  <span className="draftahead-row-label">
                     {t('model.route.label')}
-                    {!canEditLine && <span className="nextcue-badge">{t('readonly.badge')}</span>}
+                    {!canEditLine && <span className="draftahead-badge">{t('readonly.badge')}</span>}
                   </span>
-                  <span className="nextcue-row-desc">{t('model.route.desc')}</span>
+                  <span className="draftahead-row-desc">{t('model.route.desc')}</span>
                 </div>
-                <div className="nextcue-segmented">
+                <div className="draftahead-segmented">
                   <button
                     type="button"
-                    className={`nextcue-btn ${
-                      config.line.route.kind === 'follow_session' ? 'nextcue-btn-active' : ''
+                    className={`draftahead-btn ${
+                      config.line.route.kind === 'follow_session' ? 'draftahead-btn-active' : ''
                     }`}
-                    data-nextcue-route-kind="follow_session"
+                    data-draftahead-route-kind="follow_session"
                     disabled={!canEditLine || busy}
                     onClick={() => void handleRouteKindChange('follow_session')}
                   >
@@ -1409,10 +1409,10 @@ export function createSettingsView(
                   </button>
                   <button
                     type="button"
-                    className={`nextcue-btn ${
-                      config.line.route.kind === 'fixed' ? 'nextcue-btn-active' : ''
+                    className={`draftahead-btn ${
+                      config.line.route.kind === 'fixed' ? 'draftahead-btn-active' : ''
                     }`}
-                    data-nextcue-route-kind="fixed"
+                    data-draftahead-route-kind="fixed"
                     disabled={!canEditLine || busy || modelsState.choices.length === 0}
                     onClick={() => void handleRouteKindChange('fixed')}
                   >
@@ -1422,12 +1422,12 @@ export function createSettingsView(
               </div>
 
               {config.line.route.kind === 'fixed' && (
-                <div className="nextcue-row-wrap" data-nextcue-fixed-route-picker="true">
+                <div className="draftahead-row-wrap" data-draftahead-fixed-route-picker="true">
                   {modelsState.choices.length > 0 ? (
                     <select
                       aria-label={t('model.fixed.selectLabel')}
-                      className="nextcue-select"
-                      data-nextcue-select="fixedModel"
+                      className="draftahead-select"
+                      data-draftahead-select="fixedModel"
                       value={fixedModelKey}
                       disabled={!canEditLine || busy}
                       onChange={e => void handleApplyFixedModel(e.target.value)}
@@ -1444,48 +1444,48 @@ export function createSettingsView(
                       })}
                     </select>
                   ) : (
-                    <span className="nextcue-row-desc">{t('model.fixed.empty')}</span>
+                    <span className="draftahead-row-desc">{t('model.fixed.empty')}</span>
                   )}
                 </div>
               )}
 
-              <div className="nextcue-divider" />
+              <div className="draftahead-divider" />
 
-              <div className="nextcue-row">
-                <div className="nextcue-row-meta">
-                  <span className="nextcue-row-label">
+              <div className="draftahead-row">
+                <div className="draftahead-row-meta">
+                  <span className="draftahead-row-label">
                     {config.line.route.kind === 'fixed'
                       ? t('model.current.label.fixed')
                       : t('model.current.label.follow')}
                   </span>
                   {activeTargetModel ? (
-                    <span className="nextcue-row-desc" data-nextcue-current-model="true">
+                    <span className="draftahead-row-desc" data-draftahead-current-model="true">
                       {`${t('model.provider')}: ${activeTargetModel.provider} · ${t('model.id')}: ${
                         activeTargetModel.label ?? activeTargetModel.model
                       }`}
                     </span>
                   ) : (
-                    <span className="nextcue-row-desc">{t('model.current.none')}</span>
+                    <span className="draftahead-row-desc">{t('model.current.none')}</span>
                   )}
                 </div>
 
                 {activeTargetModel && (
-                  <div className="nextcue-pill-list">
+                  <div className="draftahead-pill-list">
                     <span
-                      className={`nextcue-badge ${
+                      className={`draftahead-badge ${
                         activeTargetModel.reasoningOff === 'unconfirmed'
-                          ? 'nextcue-badge-warn'
-                          : 'nextcue-badge-ok'
+                          ? 'draftahead-badge-warn'
+                          : 'draftahead-badge-ok'
                       }`}
-                      data-nextcue-reasoning-status={activeTargetModel.reasoningOff}
+                      data-draftahead-reasoning-status={activeTargetModel.reasoningOff}
                     >
                       {t(`model.reasoning.${activeTargetModel.reasoningOff}`)}
                     </span>
                     <span
-                      className={`nextcue-badge ${
+                      className={`draftahead-badge ${
                         authorizedProviders.includes(activeTargetModel.provider)
-                          ? 'nextcue-badge-ok'
-                          : 'nextcue-badge-warn'
+                          ? 'draftahead-badge-ok'
+                          : 'draftahead-badge-warn'
                       }`}
                     >
                       {authorizedProviders.includes(activeTargetModel.provider)
@@ -1496,28 +1496,28 @@ export function createSettingsView(
                 )}
               </div>
 
-              <div className="nextcue-divider" />
+              <div className="draftahead-divider" />
 
-              <div className="nextcue-row-meta">
-                <span className="nextcue-row-label">
+              <div className="draftahead-row-meta">
+                <span className="draftahead-row-label">
                   {t('model.performance.label')}
-                  {!canEditLine && <span className="nextcue-badge">{t('readonly.badge')}</span>}
+                  {!canEditLine && <span className="draftahead-badge">{t('readonly.badge')}</span>}
                 </span>
-                <span className="nextcue-row-desc">{t('model.performance.desc')}</span>
-                <div className="nextcue-perf-grid">
+                <span className="draftahead-row-desc">{t('model.performance.desc')}</span>
+                <div className="draftahead-perf-grid">
                   {PERFORMANCE_MODES.map(mode => (
                     <button
                       key={mode}
                       type="button"
-                      className={`nextcue-perf-card ${
-                        config.line.performance === mode ? 'nextcue-perf-card-active' : ''
+                      className={`draftahead-perf-card ${
+                        config.line.performance === mode ? 'draftahead-perf-card-active' : ''
                       }`}
-                      data-nextcue-performance={mode}
+                      data-draftahead-performance={mode}
                       disabled={!canEditLine || busy}
                       onClick={() => void writeLinePatch({ performance: mode })}
                     >
-                      <span className="nextcue-perf-title">{t(`model.perf.${mode}`)}</span>
-                      <span className="nextcue-perf-hint">{t(`model.perf.${mode}.hint`)}</span>
+                      <span className="draftahead-perf-title">{t(`model.perf.${mode}`)}</span>
+                      <span className="draftahead-perf-hint">{t(`model.perf.${mode}.hint`)}</span>
                     </button>
                   ))}
                 </div>
@@ -1526,25 +1526,25 @@ export function createSettingsView(
               {/* Same-Provider Non-Reasoning Fallback Card when target is unconfirmed */}
               {activeTargetModel && activeTargetModel.reasoningOff === 'unconfirmed' && (
                 <>
-                  <div className="nextcue-divider" />
-                  <div className="nextcue-row-meta" data-nextcue-fallback-panel="true">
-                    <span className="nextcue-row-label">{t('fallback.title')}</span>
-                    <span className="nextcue-row-desc">
+                  <div className="draftahead-divider" />
+                  <div className="draftahead-row-meta" data-draftahead-fallback-panel="true">
+                    <span className="draftahead-row-label">{t('fallback.title')}</span>
+                    <span className="draftahead-row-desc">
                       {t('fallback.desc', {
                         provider: activeTargetModel.provider,
                         model: activeTargetModel.model,
                       })}
                     </span>
                     {currentMapping && (
-                      <span className="nextcue-badge nextcue-badge-ok">
+                      <span className="draftahead-badge draftahead-badge-ok">
                         {t('fallback.currentMapped', { toModel: currentMapping.toModel })}
                       </span>
                     )}
                     {fallbackCandidates.length > 0 ? (
-                      <div className="nextcue-row-wrap">
+                      <div className="draftahead-row-wrap">
                         <select
                           aria-label={t('fallback.select.label')}
-                          className="nextcue-select"
+                          className="draftahead-select"
                           value={selectedFallback}
                           disabled={busy}
                           onChange={e => setSelectedFallback(e.target.value)}
@@ -1557,7 +1557,7 @@ export function createSettingsView(
                         </select>
                         <button
                           type="button"
-                          className="nextcue-btn nextcue-btn-primary"
+                          className="draftahead-btn draftahead-btn-primary"
                           disabled={busy || !selectedFallback}
                           onClick={() => void handleApproveFallback()}
                         >
@@ -1565,7 +1565,7 @@ export function createSettingsView(
                         </button>
                       </div>
                     ) : (
-                      <span className="nextcue-row-desc">
+                      <span className="draftahead-row-desc">
                         {t('fallback.noneAvailable', { provider: activeTargetModel.provider })}
                       </span>
                     )}
@@ -1574,22 +1574,22 @@ export function createSettingsView(
               )}
 
               <details
-                className="nextcue-details"
+                className="draftahead-details"
                 open={customOpen}
                 onToggle={e => setCustomOpen((e.currentTarget as HTMLDetailsElement).open)}
-                data-nextcue-custom-details="true"
+                data-draftahead-custom-details="true"
               >
-                <summary className="nextcue-details-summary">{t('model.custom.summary')}</summary>
-                <div className="nextcue-details-body">
-                  <div className="nextcue-grid-2">
-                    <label className="nextcue-field">
-                      <span className="nextcue-field-label">{t('model.custom.inputTokens')}</span>
+                <summary className="draftahead-details-summary">{t('model.custom.summary')}</summary>
+                <div className="draftahead-details-body">
+                  <div className="draftahead-grid-2">
+                    <label className="draftahead-field">
+                      <span className="draftahead-field-label">{t('model.custom.inputTokens')}</span>
                       <input
                         type="number"
                         min={1}
                         step={100}
-                        className="nextcue-input"
-                        data-nextcue-input="inputTokens"
+                        className="draftahead-input"
+                        data-draftahead-input="inputTokens"
                         value={customForm.inputTokens}
                         disabled={busy}
                         onChange={e =>
@@ -1597,14 +1597,14 @@ export function createSettingsView(
                         }
                       />
                     </label>
-                    <label className="nextcue-field">
-                      <span className="nextcue-field-label">{t('model.custom.outputTokens')}</span>
+                    <label className="draftahead-field">
+                      <span className="draftahead-field-label">{t('model.custom.outputTokens')}</span>
                       <input
                         type="number"
                         min={1}
                         step={10}
-                        className="nextcue-input"
-                        data-nextcue-input="outputTokens"
+                        className="draftahead-input"
+                        data-draftahead-input="outputTokens"
                         value={customForm.outputTokens}
                         disabled={busy}
                         onChange={e =>
@@ -1612,14 +1612,14 @@ export function createSettingsView(
                         }
                       />
                     </label>
-                    <label className="nextcue-field">
-                      <span className="nextcue-field-label">{t('model.custom.temperature')}</span>
+                    <label className="draftahead-field">
+                      <span className="draftahead-field-label">{t('model.custom.temperature')}</span>
                       <input
                         type="text"
                         inputMode="decimal"
                         placeholder="null"
-                        className="nextcue-input"
-                        data-nextcue-input="temperature"
+                        className="draftahead-input"
+                        data-draftahead-input="temperature"
                         value={customForm.temperature}
                         disabled={busy}
                         onChange={e =>
@@ -1627,15 +1627,15 @@ export function createSettingsView(
                         }
                       />
                     </label>
-                    <label className="nextcue-field">
-                      <span className="nextcue-field-label">{t('model.custom.timeoutMs')}</span>
+                    <label className="draftahead-field">
+                      <span className="draftahead-field-label">{t('model.custom.timeoutMs')}</span>
                       <input
                         type="number"
                         min={1}
                         max={LIMITS.timeoutMs}
                         step={100}
-                        className="nextcue-input"
-                        data-nextcue-input="timeoutMs"
+                        className="draftahead-input"
+                        data-draftahead-input="timeoutMs"
                         value={customForm.timeoutMs}
                         disabled={busy}
                         onChange={e =>
@@ -1647,8 +1647,8 @@ export function createSettingsView(
                   <div>
                     <button
                       type="button"
-                      className="nextcue-btn nextcue-btn-primary"
-                      data-nextcue-save="custom"
+                      className="draftahead-btn draftahead-btn-primary"
+                      data-draftahead-save="custom"
                       disabled={busy}
                       onClick={() => void handleSaveCustomParams()}
                     >
@@ -1656,19 +1656,19 @@ export function createSettingsView(
                     </button>
                   </div>
 
-                  <div className="nextcue-divider" />
-                  <div className="nextcue-row-meta">
-                    <span className="nextcue-row-label">{t('fallback.activeList')}</span>
+                  <div className="draftahead-divider" />
+                  <div className="draftahead-row-meta">
+                    <span className="draftahead-row-label">{t('fallback.activeList')}</span>
                     {config.privacy.approvedFallbacks.length === 0 ? (
-                      <span className="nextcue-row-desc">{t('fallback.activeList.empty')}</span>
+                      <span className="draftahead-row-desc">{t('fallback.activeList.empty')}</span>
                     ) : (
-                      <div className="nextcue-pill-list">
+                      <div className="draftahead-pill-list">
                         {config.privacy.approvedFallbacks.map(item => (
-                          <span key={`${item.provider}:${item.fromModel}`} className="nextcue-pill">
+                          <span key={`${item.provider}:${item.fromModel}`} className="draftahead-pill">
                             <span>{`${item.provider}: ${item.fromModel} → ${item.toModel}`}</span>
                             <button
                               type="button"
-                              className="nextcue-btn nextcue-btn-sm"
+                              className="draftahead-btn draftahead-btn-sm"
                               disabled={busy}
                               onClick={() => void handleRemoveFallback(item.provider, item.fromModel)}
                             >
@@ -1684,19 +1684,19 @@ export function createSettingsView(
             </section>
 
             {/* Section 3: Personalization */}
-            <section className="nextcue-card" data-nextcue-section="personalization">
-              <div className="nextcue-row">
-                <div className="nextcue-row-meta">
-                  <h3 className="nextcue-card-title">{t('section.personalization')}</h3>
-                  <p className="nextcue-card-desc">{t('memory.desc')}</p>
+            <section className="draftahead-card" data-draftahead-section="personalization">
+              <div className="draftahead-row">
+                <div className="draftahead-row-meta">
+                  <h3 className="draftahead-card-title">{t('section.personalization')}</h3>
+                  <p className="draftahead-card-desc">{t('memory.desc')}</p>
                 </div>
-                <div className="nextcue-segmented" role="tablist">
+                <div className="draftahead-segmented" role="tablist">
                   <button
                     type="button"
                     role="tab"
                     aria-selected={memoryTab === 'global'}
-                    className={`nextcue-btn ${memoryTab === 'global' ? 'nextcue-btn-active' : ''}`}
-                    data-nextcue-memory-tab="global"
+                    className={`draftahead-btn ${memoryTab === 'global' ? 'draftahead-btn-active' : ''}`}
+                    data-draftahead-memory-tab="global"
                     onClick={() => {
                       setMemoryTab('global')
                       setNewRuleText('')
@@ -1711,8 +1711,8 @@ export function createSettingsView(
                     type="button"
                     role="tab"
                     aria-selected={memoryTab === 'project'}
-                    className={`nextcue-btn ${memoryTab === 'project' ? 'nextcue-btn-active' : ''}`}
-                    data-nextcue-memory-tab="project"
+                    className={`draftahead-btn ${memoryTab === 'project' ? 'draftahead-btn-active' : ''}`}
+                    data-draftahead-memory-tab="project"
                     onClick={() => {
                       setMemoryTab('project')
                       setNewRuleText('')
@@ -1726,15 +1726,15 @@ export function createSettingsView(
                 </div>
               </div>
 
-              <label className="nextcue-row">
-                <span className="nextcue-row-meta">
-                  <span className="nextcue-row-label">{t('memory.learningPaused.label')}</span>
-                  <span className="nextcue-row-desc">{t('memory.learningPaused.desc')}</span>
+              <label className="draftahead-row">
+                <span className="draftahead-row-meta">
+                  <span className="draftahead-row-label">{t('memory.learningPaused.label')}</span>
+                  <span className="draftahead-row-desc">{t('memory.learningPaused.desc')}</span>
                 </span>
                 <input
                   type="checkbox"
-                  className="nextcue-switch"
-                  data-nextcue-toggle="learningPaused"
+                  className="draftahead-switch"
+                  data-draftahead-toggle="learningPaused"
                   checked={config.local.learningPaused}
                   disabled={busy}
                   onChange={e =>
@@ -1746,16 +1746,16 @@ export function createSettingsView(
                 />
               </label>
 
-              <div className="nextcue-divider" />
+              <div className="draftahead-divider" />
 
               {isStrictMode && (
-                <div className="nextcue-inline-note" data-nextcue-memory-strict="true">
+                <div className="draftahead-inline-note" data-draftahead-memory-strict="true">
                   {t('memory.strictLocked')}
                 </div>
               )}
 
               {projectTabBlocked ? (
-                <div className="nextcue-inline-info" data-nextcue-memory-project-empty="true">
+                <div className="draftahead-inline-info" data-draftahead-memory-project-empty="true">
                   {!activeSessionId
                     ? t('memory.projectEmpty.noSession')
                     : t('memory.projectEmpty.unavailable')}
@@ -1765,16 +1765,16 @@ export function createSettingsView(
                   {!isStrictMode &&
                     memoryTab === 'global' &&
                     !config.privacy.permissions.globalPreferences && (
-                      <div className="nextcue-inline-info">{t('memory.permOff.global')}</div>
+                      <div className="draftahead-inline-info">{t('memory.permOff.global')}</div>
                     )}
                   {!isStrictMode &&
                     memoryTab === 'project' &&
                     !config.privacy.permissions.projectPreferences && (
-                      <div className="nextcue-inline-info">{t('memory.permOff.project')}</div>
+                      <div className="draftahead-inline-info">{t('memory.permOff.project')}</div>
                     )}
 
-                  <div className="nextcue-row">
-                    <span className="nextcue-row-desc">
+                  <div className="draftahead-row">
+                    <span className="draftahead-row-desc">
                       {t('memory.count', {
                         count: currentMemoryState.cards.length,
                         limit: currentScopeMaxRules,
@@ -1783,11 +1783,11 @@ export function createSettingsView(
                   </div>
 
                   {!isStrictMode && (
-                    <div className="nextcue-row-wrap">
+                    <div className="draftahead-row-wrap">
                       <input
                         type="text"
-                        className="nextcue-input nextcue-input-grow"
-                        data-nextcue-memory-input="new"
+                        className="draftahead-input draftahead-input-grow"
+                        data-draftahead-memory-input="new"
                         placeholder={t('memory.add.placeholder')}
                         value={newRuleText}
                         disabled={busy}
@@ -1804,8 +1804,8 @@ export function createSettingsView(
                       />
                       <button
                         type="button"
-                        className="nextcue-btn nextcue-btn-primary"
-                        data-nextcue-memory-add="true"
+                        className="draftahead-btn draftahead-btn-primary"
+                        data-draftahead-memory-add="true"
                         disabled={busy}
                         onClick={() => void handleAddManualRule()}
                       >
@@ -1817,49 +1817,49 @@ export function createSettingsView(
                   {memoryError && (
                     <div
                       role="alert"
-                      className="nextcue-feedback nextcue-feedback-error"
-                      data-nextcue-memory-error="true"
+                      className="draftahead-feedback draftahead-feedback-error"
+                      data-draftahead-memory-error="true"
                     >
                       {memoryError}
                     </div>
                   )}
 
                   {currentMemoryState.status === 'loading' ? (
-                    <span className="nextcue-row-desc">{t('memory.loading')}</span>
+                    <span className="draftahead-row-desc">{t('memory.loading')}</span>
                   ) : isStrictMode || currentMemoryState.cards.length === 0 ? (
                     !isStrictMode && (
-                      <div className="nextcue-inline-info" data-nextcue-memory-empty="true">
+                      <div className="draftahead-inline-info" data-draftahead-memory-empty="true">
                         {t('memory.empty')}
                       </div>
                     )
                   ) : (
-                    <div className="nextcue-memory-list" data-nextcue-memory-list="true">
+                    <div className="draftahead-memory-list" data-draftahead-memory-list="true">
                       {currentMemoryState.cards.map(card => {
                         const isEditing = editingCardId === card.id
                         return (
                           <div
                             key={card.id}
-                            className="nextcue-memory-item"
-                            data-nextcue-memory-card={card.id}
+                            className="draftahead-memory-item"
+                            data-draftahead-memory-card={card.id}
                           >
-                            <div className="nextcue-row">
-                              <div className="nextcue-pill-list">
-                                <span className="nextcue-badge">
+                            <div className="draftahead-row">
+                              <div className="draftahead-pill-list">
+                                <span className="draftahead-badge">
                                   {t(`memory.source.${card.source}`)}
                                 </span>
                                 <span
-                                  className="nextcue-badge nextcue-badge-ok"
-                                  data-nextcue-non-authorizing="true"
+                                  className="draftahead-badge draftahead-badge-ok"
+                                  data-draftahead-non-authorizing="true"
                                 >
                                   {t('memory.nonAuthorizing')}
                                 </span>
                               </div>
-                              <div className="nextcue-row-wrap">
+                              <div className="draftahead-row-wrap">
                                 <input
                                   type="checkbox"
-                                  className="nextcue-switch"
+                                  className="draftahead-switch"
                                   aria-label={card.rule}
-                                  data-nextcue-memory-card-toggle={card.id}
+                                  data-draftahead-memory-card-toggle={card.id}
                                   checked={card.enabled}
                                   disabled={busy || isStrictMode}
                                   onChange={e => void handleToggleCardEnabled(card, e.target.checked)}
@@ -1867,8 +1867,8 @@ export function createSettingsView(
                                 {!isEditing && (
                                   <button
                                     type="button"
-                                    className="nextcue-btn nextcue-btn-sm"
-                                    data-nextcue-memory-card-edit={card.id}
+                                    className="draftahead-btn draftahead-btn-sm"
+                                    data-draftahead-memory-card-edit={card.id}
                                     disabled={busy || isStrictMode}
                                     onClick={() => {
                                       setEditingCardId(card.id)
@@ -1881,8 +1881,8 @@ export function createSettingsView(
                                 )}
                                 <button
                                   type="button"
-                                  className="nextcue-btn nextcue-btn-sm nextcue-btn-danger"
-                                  data-nextcue-memory-card-delete={card.id}
+                                  className="draftahead-btn draftahead-btn-sm draftahead-btn-danger"
+                                  data-draftahead-memory-card-delete={card.id}
                                   disabled={busy || isStrictMode}
                                   onClick={() => void handleDeleteCard(card)}
                                 >
@@ -1892,19 +1892,19 @@ export function createSettingsView(
                             </div>
 
                             {isEditing ? (
-                              <div className="nextcue-row-wrap">
+                              <div className="draftahead-row-wrap">
                                 <input
                                   type="text"
-                                  className="nextcue-input nextcue-input-grow"
-                                  data-nextcue-memory-edit-input={card.id}
+                                  className="draftahead-input draftahead-input-grow"
+                                  data-draftahead-memory-edit-input={card.id}
                                   value={editingRuleText}
                                   disabled={busy}
                                   onChange={e => setEditingRuleText(e.target.value)}
                                 />
                                 <button
                                   type="button"
-                                  className="nextcue-btn nextcue-btn-sm nextcue-btn-primary"
-                                  data-nextcue-memory-edit-save={card.id}
+                                  className="draftahead-btn draftahead-btn-sm draftahead-btn-primary"
+                                  data-draftahead-memory-edit-save={card.id}
                                   disabled={busy}
                                   onClick={() => void handleSaveEditedCard(card)}
                                 >
@@ -1912,7 +1912,7 @@ export function createSettingsView(
                                 </button>
                                 <button
                                   type="button"
-                                  className="nextcue-btn nextcue-btn-sm"
+                                  className="draftahead-btn draftahead-btn-sm"
                                   onClick={() => {
                                     setEditingCardId(null)
                                     setEditingRuleText('')
@@ -1924,8 +1924,8 @@ export function createSettingsView(
                               </div>
                             ) : (
                               <p
-                                className={`nextcue-memory-rule ${
-                                  card.enabled ? '' : 'nextcue-memory-rule-disabled'
+                                className={`draftahead-memory-rule ${
+                                  card.enabled ? '' : 'draftahead-memory-rule-disabled'
                                 }`}
                               >
                                 {card.rule}
@@ -1934,17 +1934,17 @@ export function createSettingsView(
 
                             {(card.source === 'history' || card.source === 'feedback') && (
                               <details
-                                className="nextcue-details nextcue-details-compact"
-                                data-nextcue-card-evidence={card.id}
+                                className="draftahead-details draftahead-details-compact"
+                                data-draftahead-card-evidence={card.id}
                               >
-                                <summary className="nextcue-details-summary">
+                                <summary className="draftahead-details-summary">
                                   {t('memory.card.evidenceSummary')}
                                 </summary>
-                                <div className="nextcue-details-body">
-                                  <span className="nextcue-row-desc">
+                                <div className="draftahead-details-body">
+                                  <span className="draftahead-row-desc">
                                     {`${t('memory.card.rationale')}: ${card.rationale}`}
                                   </span>
-                                  <span className="nextcue-row-desc">
+                                  <span className="draftahead-row-desc">
                                     {`${t('memory.card.evidenceCount')}: ${card.evidence_count} · ${t(
                                       'memory.card.confidence',
                                     )}: ${Math.round(card.confidence * 100)}%`}
@@ -1960,17 +1960,17 @@ export function createSettingsView(
                 </>
               )}
 
-              <details className="nextcue-details" data-nextcue-personalization-advanced="true">
-                <summary className="nextcue-details-summary">{t('memory.advanced.summary')}</summary>
-                <div className="nextcue-details-body">
-                  <div className="nextcue-grid-2">
-                    <label className="nextcue-field">
-                      <span className="nextcue-field-label">{t('memory.limits.global')}</span>
+              <details className="draftahead-details" data-draftahead-personalization-advanced="true">
+                <summary className="draftahead-details-summary">{t('memory.advanced.summary')}</summary>
+                <div className="draftahead-details-body">
+                  <div className="draftahead-grid-2">
+                    <label className="draftahead-field">
+                      <span className="draftahead-field-label">{t('memory.limits.global')}</span>
                       <input
                         type="number"
                         min={1}
-                        className="nextcue-input"
-                        data-nextcue-input="maxGlobalRules"
+                        className="draftahead-input"
+                        data-draftahead-input="maxGlobalRules"
                         value={limitsForm.maxGlobalRules}
                         disabled={busy}
                         onChange={e =>
@@ -1978,13 +1978,13 @@ export function createSettingsView(
                         }
                       />
                     </label>
-                    <label className="nextcue-field">
-                      <span className="nextcue-field-label">{t('memory.limits.project')}</span>
+                    <label className="draftahead-field">
+                      <span className="draftahead-field-label">{t('memory.limits.project')}</span>
                       <input
                         type="number"
                         min={1}
-                        className="nextcue-input"
-                        data-nextcue-input="maxProjectRules"
+                        className="draftahead-input"
+                        data-draftahead-input="maxProjectRules"
                         value={limitsForm.maxProjectRules}
                         disabled={busy}
                         onChange={e =>
@@ -1993,11 +1993,11 @@ export function createSettingsView(
                       />
                     </label>
                   </div>
-                  <div className="nextcue-row-wrap">
+                  <div className="draftahead-row-wrap">
                     <button
                       type="button"
-                      className="nextcue-btn"
-                      data-nextcue-save="ruleLimits"
+                      className="draftahead-btn"
+                      data-draftahead-save="ruleLimits"
                       disabled={busy}
                       onClick={() => void handleSaveRuleLimits()}
                     >
@@ -2005,8 +2005,8 @@ export function createSettingsView(
                     </button>
                     <button
                       type="button"
-                      className="nextcue-btn nextcue-btn-danger"
-                      data-nextcue-memory-clear-scope="true"
+                      className="draftahead-btn draftahead-btn-danger"
+                      data-draftahead-memory-clear-scope="true"
                       disabled={busy || projectTabBlocked}
                       onClick={() => setConfirmClear('scope')}
                     >
@@ -2014,8 +2014,8 @@ export function createSettingsView(
                     </button>
                     <button
                       type="button"
-                      className="nextcue-btn nextcue-btn-danger"
-                      data-nextcue-memory-clear-all="true"
+                      className="draftahead-btn draftahead-btn-danger"
+                      data-draftahead-memory-clear-all="true"
                       disabled={busy}
                       onClick={() => setConfirmClear('all')}
                     >
@@ -2024,13 +2024,13 @@ export function createSettingsView(
                   </div>
 
                   {confirmClear === 'scope' && (
-                    <div className="nextcue-confirm-box" role="alert">
+                    <div className="draftahead-confirm-box" role="alert">
                       <span>{t('memory.clear.scopeConfirm')}</span>
-                      <div className="nextcue-row-wrap">
+                      <div className="draftahead-row-wrap">
                         <button
                           type="button"
-                          className="nextcue-btn nextcue-btn-sm nextcue-btn-danger"
-                          data-nextcue-confirm-clear="scope"
+                          className="draftahead-btn draftahead-btn-sm draftahead-btn-danger"
+                          data-draftahead-confirm-clear="scope"
                           disabled={busy}
                           onClick={() => void handleClearCurrentScope()}
                         >
@@ -2038,7 +2038,7 @@ export function createSettingsView(
                         </button>
                         <button
                           type="button"
-                          className="nextcue-btn nextcue-btn-sm"
+                          className="draftahead-btn draftahead-btn-sm"
                           onClick={() => setConfirmClear(null)}
                         >
                           {t('memory.clear.cancelBtn')}
@@ -2048,13 +2048,13 @@ export function createSettingsView(
                   )}
 
                   {confirmClear === 'all' && (
-                    <div className="nextcue-confirm-box" role="alert">
+                    <div className="draftahead-confirm-box" role="alert">
                       <span>{t('memory.clear.allConfirm')}</span>
-                      <div className="nextcue-row-wrap">
+                      <div className="draftahead-row-wrap">
                         <button
                           type="button"
-                          className="nextcue-btn nextcue-btn-sm nextcue-btn-danger"
-                          data-nextcue-confirm-clear="all"
+                          className="draftahead-btn draftahead-btn-sm draftahead-btn-danger"
+                          data-draftahead-confirm-clear="all"
                           disabled={busy}
                           onClick={() => void handleClearAllMemory()}
                         >
@@ -2062,7 +2062,7 @@ export function createSettingsView(
                         </button>
                         <button
                           type="button"
-                          className="nextcue-btn nextcue-btn-sm"
+                          className="draftahead-btn draftahead-btn-sm"
                           onClick={() => setConfirmClear(null)}
                         >
                           {t('memory.clear.cancelBtn')}
@@ -2075,16 +2075,16 @@ export function createSettingsView(
             </section>
 
             {/* Section 4: Shortcuts */}
-            <section className="nextcue-card" data-nextcue-section="shortcuts">
-              <div className="nextcue-row">
-                <div className="nextcue-row-meta">
-                  <h3 className="nextcue-card-title">{t('section.shortcuts')}</h3>
-                  <p className="nextcue-card-desc">{t('shortcuts.desc')}</p>
+            <section className="draftahead-card" data-draftahead-section="shortcuts">
+              <div className="draftahead-row">
+                <div className="draftahead-row-meta">
+                  <h3 className="draftahead-card-title">{t('section.shortcuts')}</h3>
+                  <p className="draftahead-card-desc">{t('shortcuts.desc')}</p>
                 </div>
                 <button
                   type="button"
-                  className="nextcue-btn"
-                  data-nextcue-shortcuts-reset="true"
+                  className="draftahead-btn"
+                  data-draftahead-shortcuts-reset="true"
                   disabled={busy}
                   onClick={() => void handleResetPlatformShortcuts()}
                 >
@@ -2092,17 +2092,17 @@ export function createSettingsView(
                 </button>
               </div>
 
-              <div className="nextcue-segmented" role="tablist">
+              <div className="draftahead-segmented" role="tablist">
                 {PLATFORMS.map(platform => (
                   <button
                     key={platform}
                     type="button"
                     role="tab"
                     aria-selected={selectedPlatform === platform}
-                    className={`nextcue-btn ${
-                      selectedPlatform === platform ? 'nextcue-btn-active' : ''
+                    className={`draftahead-btn ${
+                      selectedPlatform === platform ? 'draftahead-btn-active' : ''
                     }`}
-                    data-nextcue-platform-tab={platform}
+                    data-draftahead-platform-tab={platform}
                     onClick={() => {
                       setSelectedPlatform(platform)
                       setRecordingAction(null)
@@ -2118,8 +2118,8 @@ export function createSettingsView(
               {shortcutError && (
                 <div
                   role="alert"
-                  className="nextcue-feedback nextcue-feedback-error"
-                  data-nextcue-shortcut-error="true"
+                  className="draftahead-feedback draftahead-feedback-error"
+                  data-draftahead-shortcut-error="true"
                 >
                   {shortcutError}
                 </div>
@@ -2129,7 +2129,7 @@ export function createSettingsView(
                 (shortcutAdvisory.macosSpaceSwitch ||
                   (shortcutAdvisory.hostConflicts && shortcutAdvisory.hostConflicts.length > 0) ||
                   shortcutAdvisory.hostIssue) && (
-                  <div className="nextcue-inline-note" data-nextcue-shortcut-advisory="true">
+                  <div className="draftahead-inline-note" data-draftahead-shortcut-advisory="true">
                     {shortcutAdvisory.macosSpaceSwitch && (
                       <div>{t('shortcuts.advisory.macosSpaceSwitch')}</div>
                     )}
@@ -2148,23 +2148,23 @@ export function createSettingsView(
                   </div>
                 )}
 
-              <div className="nextcue-shortcut-list">
+              <div className="draftahead-shortcut-list">
                 {ACTIONS.map(action => {
                   const binding = config.local.shortcuts[selectedPlatform][action]
                   const isRecording = recordingAction === action
                   return (
                     <div
                       key={action}
-                      className="nextcue-shortcut-row"
-                      data-nextcue-shortcut-row={action}
+                      className="draftahead-shortcut-row"
+                      data-draftahead-shortcut-row={action}
                     >
-                      <span className="nextcue-row-label">{t(`shortcuts.action.${action}`)}</span>
-                      <div className="nextcue-row-wrap">
+                      <span className="draftahead-row-label">{t(`shortcuts.action.${action}`)}</span>
+                      <div className="draftahead-row-wrap">
                         <span
-                          className={`nextcue-keycap ${
-                            binding === null ? 'nextcue-keycap-unbound' : ''
+                          className={`draftahead-keycap ${
+                            binding === null ? 'draftahead-keycap-unbound' : ''
                           }`}
-                          data-nextcue-shortcut-value={binding ?? 'unbound'}
+                          data-draftahead-shortcut-value={binding ?? 'unbound'}
                         >
                           {binding
                             ? formatShortcutForDisplay(binding, selectedPlatform)
@@ -2175,15 +2175,15 @@ export function createSettingsView(
                             <button
                               ref={recorderBtnRef}
                               type="button"
-                              className="nextcue-btn nextcue-btn-primary"
-                              data-nextcue-shortcut-capture={action}
+                              className="draftahead-btn draftahead-btn-primary"
+                              data-draftahead-shortcut-capture={action}
                               onKeyDown={e => void handleRecordShortcutKey(action, e)}
                             >
                               {t('shortcuts.recording')}
                             </button>
                             <button
                               type="button"
-                              className="nextcue-btn"
+                              className="draftahead-btn"
                               onClick={() => {
                                 setRecordingAction(null)
                                 setShortcutError(null)
@@ -2196,8 +2196,8 @@ export function createSettingsView(
                           <>
                             <button
                               type="button"
-                              className="nextcue-btn"
-                              data-nextcue-shortcut-record={action}
+                              className="draftahead-btn"
+                              data-draftahead-shortcut-record={action}
                               disabled={busy}
                               onClick={() => {
                                 setRecordingAction(action)
@@ -2209,8 +2209,8 @@ export function createSettingsView(
                             </button>
                             <button
                               type="button"
-                              className="nextcue-btn"
-                              data-nextcue-shortcut-unbind={action}
+                              className="draftahead-btn"
+                              data-draftahead-shortcut-unbind={action}
                               disabled={busy || binding === null}
                               onClick={() => void handleUnbindShortcut(action)}
                             >
@@ -2224,28 +2224,28 @@ export function createSettingsView(
                 })}
               </div>
 
-              <details className="nextcue-details">
-                <summary className="nextcue-details-summary">{t('shortcuts.advanced.summary')}</summary>
-                <div className="nextcue-details-body">
-                  <p className="nextcue-card-desc">{t('shortcuts.advanced.body')}</p>
+              <details className="draftahead-details">
+                <summary className="draftahead-details-summary">{t('shortcuts.advanced.summary')}</summary>
+                <div className="draftahead-details-body">
+                  <p className="draftahead-card-desc">{t('shortcuts.advanced.body')}</p>
                 </div>
               </details>
             </section>
 
             {/* Section 5: Usage & Budget */}
-            <section className="nextcue-card" data-nextcue-section="usage">
-              <div className="nextcue-row">
-                <div className="nextcue-row-meta">
-                  <h3 className="nextcue-card-title">{t('section.usage')}</h3>
-                  <p className="nextcue-card-desc">{t('usage.desc')}</p>
+            <section className="draftahead-card" data-draftahead-section="usage">
+              <div className="draftahead-row">
+                <div className="draftahead-row-meta">
+                  <h3 className="draftahead-card-title">{t('section.usage')}</h3>
+                  <p className="draftahead-card-desc">{t('usage.desc')}</p>
                 </div>
-                <div className="nextcue-segmented" role="tablist">
+                <div className="draftahead-segmented" role="tablist">
                   <button
                     type="button"
                     role="tab"
                     aria-selected={statsPeriod === 'day'}
-                    className={`nextcue-btn ${statsPeriod === 'day' ? 'nextcue-btn-active' : ''}`}
-                    data-nextcue-stats-period="day"
+                    className={`draftahead-btn ${statsPeriod === 'day' ? 'draftahead-btn-active' : ''}`}
+                    data-draftahead-stats-period="day"
                     onClick={() => setStatsPeriod('day')}
                   >
                     {t('usage.period.day')}
@@ -2254,8 +2254,8 @@ export function createSettingsView(
                     type="button"
                     role="tab"
                     aria-selected={statsPeriod === 'month'}
-                    className={`nextcue-btn ${statsPeriod === 'month' ? 'nextcue-btn-active' : ''}`}
-                    data-nextcue-stats-period="month"
+                    className={`draftahead-btn ${statsPeriod === 'month' ? 'draftahead-btn-active' : ''}`}
+                    data-draftahead-stats-period="month"
                     onClick={() => setStatsPeriod('month')}
                   >
                     {t('usage.period.month')}
@@ -2264,23 +2264,23 @@ export function createSettingsView(
               </div>
 
               {statsState.loading && !activePeriodStats && (
-                <span className="nextcue-row-desc">{t('usage.loading')}</span>
+                <span className="draftahead-row-desc">{t('usage.loading')}</span>
               )}
               {!statsState.loading && !activePeriodStats && (
-                <div className="nextcue-inline-info">{t('usage.unavailable')}</div>
+                <div className="draftahead-inline-info">{t('usage.unavailable')}</div>
               )}
 
               {activePeriodStats && tokenTotals && formattedCost && acceptanceSummary && (
                 <>
-                  <div className="nextcue-row">
-                    <span className="nextcue-row-desc" data-nextcue-stats-period-id={activePeriodStats.period}>
+                  <div className="draftahead-row">
+                    <span className="draftahead-row-desc" data-draftahead-stats-period-id={activePeriodStats.period}>
                       {t('usage.periodLabel', { period: activePeriodStats.period })}
                     </span>
-                    <div className="nextcue-row-wrap">
-                      <span className="nextcue-row-desc">{t('usage.budget.statusLabel')}</span>
+                    <div className="draftahead-row-wrap">
+                      <span className="draftahead-row-desc">{t('usage.budget.statusLabel')}</span>
                       <span
                         className={budgetBadgeClass(activePeriodStats.budget)}
-                        data-nextcue-budget-status={activePeriodStats.budget}
+                        data-draftahead-budget-status={activePeriodStats.budget}
                       >
                         {t(`usage.budget.status.${activePeriodStats.budget}`)}
                       </span>
@@ -2288,26 +2288,26 @@ export function createSettingsView(
                   </div>
 
                   {activePeriodStats.budget === 'unknown' && (
-                    <div className="nextcue-inline-note" data-nextcue-budget-note="unknown">
+                    <div className="draftahead-inline-note" data-draftahead-budget-note="unknown">
                       {t('usage.budget.note.unknown')}
                     </div>
                   )}
                   {activePeriodStats.budget === 'paused' && (
-                    <div className="nextcue-inline-note" data-nextcue-budget-note="paused">
+                    <div className="draftahead-inline-note" data-draftahead-budget-note="paused">
                       {t('usage.budget.note.paused')}
                     </div>
                   )}
 
-                  <div className="nextcue-stat-grid">
-                    <div className="nextcue-stat-box">
-                      <span className="nextcue-stat-label">{t('usage.metric.requests')}</span>
-                      <span className="nextcue-stat-value" data-nextcue-stat="requests">
+                  <div className="draftahead-stat-grid">
+                    <div className="draftahead-stat-box">
+                      <span className="draftahead-stat-label">{t('usage.metric.requests')}</span>
+                      <span className="draftahead-stat-value" data-draftahead-stat="requests">
                         {activePeriodStats.requests.toLocaleString('en-US')}
                       </span>
                     </div>
-                    <div className="nextcue-stat-box">
-                      <span className="nextcue-stat-label">{t('usage.metric.cost')}</span>
-                      <span className="nextcue-stat-value" data-nextcue-stat="cost">
+                    <div className="draftahead-stat-box">
+                      <span className="draftahead-stat-label">{t('usage.metric.cost')}</span>
+                      <span className="draftahead-stat-value" data-draftahead-stat="cost">
                         {formattedCost.kind === 'unknown'
                           ? unknownText
                           : t('usage.metric.costEstimated', {
@@ -2316,13 +2316,13 @@ export function createSettingsView(
                             })}
                       </span>
                     </div>
-                    <div className="nextcue-stat-box">
-                      <span className="nextcue-stat-label">{t('usage.metric.acceptanceRate')}</span>
-                      <span className="nextcue-stat-value" data-nextcue-stat="acceptanceRate">
+                    <div className="draftahead-stat-box">
+                      <span className="draftahead-stat-label">{t('usage.metric.acceptanceRate')}</span>
+                      <span className="draftahead-stat-value" data-draftahead-stat="acceptanceRate">
                         {acceptanceSummary.rateText ?? unknownText}
                       </span>
                       {acceptanceSummary.decided > 0 && (
-                        <span className="nextcue-stat-sub">
+                        <span className="draftahead-stat-sub">
                           {t('usage.metric.acceptanceDetail', {
                             accepted: acceptanceSummary.accepted,
                             decided: acceptanceSummary.decided,
@@ -2330,63 +2330,63 @@ export function createSettingsView(
                         </span>
                       )}
                     </div>
-                    <div className="nextcue-stat-box">
-                      <span className="nextcue-stat-label">{t('usage.metric.pending')}</span>
-                      <span className="nextcue-stat-value" data-nextcue-stat="pending">
+                    <div className="draftahead-stat-box">
+                      <span className="draftahead-stat-label">{t('usage.metric.pending')}</span>
+                      <span className="draftahead-stat-value" data-draftahead-stat="pending">
                         {activePeriodStats.pending.toLocaleString('en-US')}
                       </span>
                     </div>
                   </div>
 
-                  <div className="nextcue-row-meta">
-                    <span className="nextcue-row-label">{t('usage.tokens.title')}</span>
-                    <div className="nextcue-grid-3">
-                      <div className="nextcue-stat-box">
-                        <span className="nextcue-stat-label">{t('usage.tokens.input')}</span>
-                        <span className="nextcue-stat-value" data-nextcue-token="inputTokens">
+                  <div className="draftahead-row-meta">
+                    <span className="draftahead-row-label">{t('usage.tokens.title')}</span>
+                    <div className="draftahead-grid-3">
+                      <div className="draftahead-stat-box">
+                        <span className="draftahead-stat-label">{t('usage.tokens.input')}</span>
+                        <span className="draftahead-stat-value" data-draftahead-token="inputTokens">
                           {formatTokenReading(activePeriodStats.usage.inputTokens, unknownText)}
                         </span>
                       </div>
-                      <div className="nextcue-stat-box">
-                        <span className="nextcue-stat-label">{t('usage.tokens.cacheRead')}</span>
-                        <span className="nextcue-stat-value" data-nextcue-token="cacheReadTokens">
+                      <div className="draftahead-stat-box">
+                        <span className="draftahead-stat-label">{t('usage.tokens.cacheRead')}</span>
+                        <span className="draftahead-stat-value" data-draftahead-token="cacheReadTokens">
                           {formatTokenReading(activePeriodStats.usage.cacheReadTokens, unknownText)}
                         </span>
                       </div>
-                      <div className="nextcue-stat-box">
-                        <span className="nextcue-stat-label">{t('usage.tokens.cacheWrite')}</span>
-                        <span className="nextcue-stat-value" data-nextcue-token="cacheWriteTokens">
+                      <div className="draftahead-stat-box">
+                        <span className="draftahead-stat-label">{t('usage.tokens.cacheWrite')}</span>
+                        <span className="draftahead-stat-value" data-draftahead-token="cacheWriteTokens">
                           {formatTokenReading(activePeriodStats.usage.cacheWriteTokens, unknownText)}
                         </span>
                       </div>
-                      <div className="nextcue-stat-box">
-                        <span className="nextcue-stat-label">{t('usage.tokens.output')}</span>
-                        <span className="nextcue-stat-value" data-nextcue-token="outputTokens">
+                      <div className="draftahead-stat-box">
+                        <span className="draftahead-stat-label">{t('usage.tokens.output')}</span>
+                        <span className="draftahead-stat-value" data-draftahead-token="outputTokens">
                           {formatTokenReading(activePeriodStats.usage.outputTokens, unknownText)}
                         </span>
                       </div>
-                      <div className="nextcue-stat-box">
-                        <span className="nextcue-stat-label">{t('usage.tokens.totalInput')}</span>
-                        <span className="nextcue-stat-value" data-nextcue-token="totalInput">
+                      <div className="draftahead-stat-box">
+                        <span className="draftahead-stat-label">{t('usage.tokens.totalInput')}</span>
+                        <span className="draftahead-stat-value" data-draftahead-token="totalInput">
                           {formatTokenReading(tokenTotals.totalInput, unknownText)}
                         </span>
                       </div>
-                      <div className="nextcue-stat-box">
-                        <span className="nextcue-stat-label">{t('usage.tokens.total')}</span>
-                        <span className="nextcue-stat-value" data-nextcue-token="totalTokens">
+                      <div className="draftahead-stat-box">
+                        <span className="draftahead-stat-label">{t('usage.tokens.total')}</span>
+                        <span className="draftahead-stat-value" data-draftahead-token="totalTokens">
                           {formatTokenReading(tokenTotals.totalTokens, unknownText)}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="nextcue-row-meta">
-                    <span className="nextcue-row-label">{t('usage.outcomes.title')}</span>
-                    <div className="nextcue-stat-grid">
+                  <div className="draftahead-row-meta">
+                    <span className="draftahead-row-label">{t('usage.outcomes.title')}</span>
+                    <div className="draftahead-stat-grid">
                       {OUTCOMES.map(outcome => (
-                        <div key={outcome} className="nextcue-stat-box">
-                          <span className="nextcue-stat-label">{t(`usage.outcome.${outcome}`)}</span>
-                          <span className="nextcue-stat-value" data-nextcue-outcome={outcome}>
+                        <div key={outcome} className="draftahead-stat-box">
+                          <span className="draftahead-stat-label">{t(`usage.outcome.${outcome}`)}</span>
+                          <span className="draftahead-stat-value" data-draftahead-outcome={outcome}>
                             {activePeriodStats.outcomes[outcome].toLocaleString('en-US')}
                           </span>
                         </div>
@@ -2396,18 +2396,18 @@ export function createSettingsView(
                 </>
               )}
 
-              <details className="nextcue-details" data-nextcue-usage-advanced="true">
-                <summary className="nextcue-details-summary">{t('usage.advanced.summary')}</summary>
-                <div className="nextcue-details-body">
-                  <div className="nextcue-grid-2">
-                    <label className="nextcue-field">
-                      <span className="nextcue-field-label">{t('usage.budget.currency')}</span>
+              <details className="draftahead-details" data-draftahead-usage-advanced="true">
+                <summary className="draftahead-details-summary">{t('usage.advanced.summary')}</summary>
+                <div className="draftahead-details-body">
+                  <div className="draftahead-grid-2">
+                    <label className="draftahead-field">
+                      <span className="draftahead-field-label">{t('usage.budget.currency')}</span>
                       <input
                         type="text"
                         maxLength={3}
                         placeholder="USD"
-                        className="nextcue-input"
-                        data-nextcue-budget-input="currency"
+                        className="draftahead-input"
+                        data-draftahead-budget-input="currency"
                         value={budgetForm.currency}
                         disabled={busy}
                         onChange={e =>
@@ -2415,14 +2415,14 @@ export function createSettingsView(
                         }
                       />
                     </label>
-                    <label className="nextcue-field">
-                      <span className="nextcue-field-label">{t('usage.budget.alertFraction')}</span>
+                    <label className="draftahead-field">
+                      <span className="draftahead-field-label">{t('usage.budget.alertFraction')}</span>
                       <input
                         type="text"
                         inputMode="decimal"
                         placeholder="0.8"
-                        className="nextcue-input"
-                        data-nextcue-budget-input="alertFraction"
+                        className="draftahead-input"
+                        data-draftahead-budget-input="alertFraction"
                         value={budgetForm.alertFraction}
                         disabled={busy}
                         onChange={e =>
@@ -2432,18 +2432,18 @@ export function createSettingsView(
                     </label>
                   </div>
 
-                  <div className="nextcue-row-meta">
-                    <span className="nextcue-row-label">{t('usage.budget.dayTitle')}</span>
-                    <div className="nextcue-grid-3">
-                      <label className="nextcue-field">
-                        <span className="nextcue-field-label">{t('usage.budget.requests')}</span>
+                  <div className="draftahead-row-meta">
+                    <span className="draftahead-row-label">{t('usage.budget.dayTitle')}</span>
+                    <div className="draftahead-grid-3">
+                      <label className="draftahead-field">
+                        <span className="draftahead-field-label">{t('usage.budget.requests')}</span>
                         <input
                           type="number"
                           min={1}
                           step={1}
                           placeholder="null"
-                          className="nextcue-input"
-                          data-nextcue-budget-input="dayRequests"
+                          className="draftahead-input"
+                          data-draftahead-budget-input="dayRequests"
                           value={budgetForm.dayRequests}
                           disabled={busy}
                           onChange={e =>
@@ -2451,15 +2451,15 @@ export function createSettingsView(
                           }
                         />
                       </label>
-                      <label className="nextcue-field">
-                        <span className="nextcue-field-label">{t('usage.budget.tokens')}</span>
+                      <label className="draftahead-field">
+                        <span className="draftahead-field-label">{t('usage.budget.tokens')}</span>
                         <input
                           type="number"
                           min={1}
                           step={1000}
                           placeholder="null"
-                          className="nextcue-input"
-                          data-nextcue-budget-input="dayTokens"
+                          className="draftahead-input"
+                          data-draftahead-budget-input="dayTokens"
                           value={budgetForm.dayTokens}
                           disabled={busy}
                           onChange={e =>
@@ -2467,14 +2467,14 @@ export function createSettingsView(
                           }
                         />
                       </label>
-                      <label className="nextcue-field">
-                        <span className="nextcue-field-label">{t('usage.budget.amount')}</span>
+                      <label className="draftahead-field">
+                        <span className="draftahead-field-label">{t('usage.budget.amount')}</span>
                         <input
                           type="text"
                           inputMode="decimal"
                           placeholder="null"
-                          className="nextcue-input"
-                          data-nextcue-budget-input="dayAmount"
+                          className="draftahead-input"
+                          data-draftahead-budget-input="dayAmount"
                           value={budgetForm.dayAmount}
                           disabled={busy}
                           onChange={e =>
@@ -2485,18 +2485,18 @@ export function createSettingsView(
                     </div>
                   </div>
 
-                  <div className="nextcue-row-meta">
-                    <span className="nextcue-row-label">{t('usage.budget.monthTitle')}</span>
-                    <div className="nextcue-grid-3">
-                      <label className="nextcue-field">
-                        <span className="nextcue-field-label">{t('usage.budget.requests')}</span>
+                  <div className="draftahead-row-meta">
+                    <span className="draftahead-row-label">{t('usage.budget.monthTitle')}</span>
+                    <div className="draftahead-grid-3">
+                      <label className="draftahead-field">
+                        <span className="draftahead-field-label">{t('usage.budget.requests')}</span>
                         <input
                           type="number"
                           min={1}
                           step={1}
                           placeholder="null"
-                          className="nextcue-input"
-                          data-nextcue-budget-input="monthRequests"
+                          className="draftahead-input"
+                          data-draftahead-budget-input="monthRequests"
                           value={budgetForm.monthRequests}
                           disabled={busy}
                           onChange={e =>
@@ -2504,15 +2504,15 @@ export function createSettingsView(
                           }
                         />
                       </label>
-                      <label className="nextcue-field">
-                        <span className="nextcue-field-label">{t('usage.budget.tokens')}</span>
+                      <label className="draftahead-field">
+                        <span className="draftahead-field-label">{t('usage.budget.tokens')}</span>
                         <input
                           type="number"
                           min={1}
                           step={1000}
                           placeholder="null"
-                          className="nextcue-input"
-                          data-nextcue-budget-input="monthTokens"
+                          className="draftahead-input"
+                          data-draftahead-budget-input="monthTokens"
                           value={budgetForm.monthTokens}
                           disabled={busy}
                           onChange={e =>
@@ -2520,14 +2520,14 @@ export function createSettingsView(
                           }
                         />
                       </label>
-                      <label className="nextcue-field">
-                        <span className="nextcue-field-label">{t('usage.budget.amount')}</span>
+                      <label className="draftahead-field">
+                        <span className="draftahead-field-label">{t('usage.budget.amount')}</span>
                         <input
                           type="text"
                           inputMode="decimal"
                           placeholder="null"
-                          className="nextcue-input"
-                          data-nextcue-budget-input="monthAmount"
+                          className="draftahead-input"
+                          data-draftahead-budget-input="monthAmount"
                           value={budgetForm.monthAmount}
                           disabled={busy}
                           onChange={e =>
@@ -2541,18 +2541,18 @@ export function createSettingsView(
                   {budgetError && (
                     <div
                       role="alert"
-                      className="nextcue-feedback nextcue-feedback-error"
-                      data-nextcue-budget-error="true"
+                      className="draftahead-feedback draftahead-feedback-error"
+                      data-draftahead-budget-error="true"
                     >
                       {budgetError}
                     </div>
                   )}
 
-                  <div className="nextcue-row-wrap">
+                  <div className="draftahead-row-wrap">
                     <button
                       type="button"
-                      className="nextcue-btn nextcue-btn-primary"
-                      data-nextcue-budget-save="true"
+                      className="draftahead-btn draftahead-btn-primary"
+                      data-draftahead-budget-save="true"
                       disabled={busy}
                       onClick={() => void handleSaveBudget()}
                     >
@@ -2560,8 +2560,8 @@ export function createSettingsView(
                     </button>
                     <button
                       type="button"
-                      className="nextcue-btn"
-                      data-nextcue-budget-disable="true"
+                      className="draftahead-btn"
+                      data-draftahead-budget-disable="true"
                       disabled={busy || config.local.budget === null}
                       onClick={() => void handleDisableBudget()}
                     >
@@ -2569,19 +2569,19 @@ export function createSettingsView(
                     </button>
                   </div>
 
-                  <p className="nextcue-card-desc">{t('usage.budget.boundary')}</p>
+                  <p className="draftahead-card-desc">{t('usage.budget.boundary')}</p>
 
-                  <div className="nextcue-divider" />
+                  <div className="draftahead-divider" />
 
-                  <div className="nextcue-row">
-                    <div className="nextcue-row-meta">
-                      <span className="nextcue-row-label">{t('usage.statsClear.button')}</span>
-                      <span className="nextcue-row-desc">{t('usage.statsClear.note')}</span>
+                  <div className="draftahead-row">
+                    <div className="draftahead-row-meta">
+                      <span className="draftahead-row-label">{t('usage.statsClear.button')}</span>
+                      <span className="draftahead-row-desc">{t('usage.statsClear.note')}</span>
                     </div>
                     <button
                       type="button"
-                      className="nextcue-btn nextcue-btn-danger"
-                      data-nextcue-stats-clear="true"
+                      className="draftahead-btn draftahead-btn-danger"
+                      data-draftahead-stats-clear="true"
                       disabled={busy}
                       onClick={() => setConfirmClear('stats')}
                     >
@@ -2590,13 +2590,13 @@ export function createSettingsView(
                   </div>
 
                   {confirmClear === 'stats' && (
-                    <div className="nextcue-confirm-box" role="alert">
+                    <div className="draftahead-confirm-box" role="alert">
                       <span>{t('usage.statsClear.confirm')}</span>
-                      <div className="nextcue-row-wrap">
+                      <div className="draftahead-row-wrap">
                         <button
                           type="button"
-                          className="nextcue-btn nextcue-btn-sm nextcue-btn-danger"
-                          data-nextcue-confirm-clear="stats"
+                          className="draftahead-btn draftahead-btn-sm draftahead-btn-danger"
+                          data-draftahead-confirm-clear="stats"
                           disabled={busy}
                           onClick={() => void handleClearDisplayStats()}
                         >
@@ -2604,7 +2604,7 @@ export function createSettingsView(
                         </button>
                         <button
                           type="button"
-                          className="nextcue-btn nextcue-btn-sm"
+                          className="draftahead-btn draftahead-btn-sm"
                           onClick={() => setConfirmClear(null)}
                         >
                           {t('memory.clear.cancelBtn')}
@@ -2617,66 +2617,66 @@ export function createSettingsView(
             </section>
 
             {/* Section 6: Privacy & Data */}
-            <section className="nextcue-card" data-nextcue-section="privacy">
-              <h3 className="nextcue-card-title">{t('section.privacy')}</h3>
+            <section className="draftahead-card" data-draftahead-section="privacy">
+              <h3 className="draftahead-card-title">{t('section.privacy')}</h3>
 
               {/* Pinned Outbound Data Transparency Notice */}
-              <div className="nextcue-card nextcue-card-notice" data-nextcue-privacy-notice="true">
-                <h4 className="nextcue-card-title">{t('privacy.notice.title')}</h4>
-                <p className="nextcue-card-desc">{t('privacy.notice.body')}</p>
+              <div className="draftahead-card draftahead-card-notice" data-draftahead-privacy-notice="true">
+                <h4 className="draftahead-card-title">{t('privacy.notice.title')}</h4>
+                <p className="draftahead-card-desc">{t('privacy.notice.body')}</p>
               </div>
 
               {/* Three Privacy Modes (never auto-expands permissions) */}
-              <div className="nextcue-row-meta">
-                <span className="nextcue-row-label">{t('privacy.mode.label')}</span>
-                <span className="nextcue-row-desc">{t('privacy.mode.desc')}</span>
-                <div className="nextcue-perf-grid">
+              <div className="draftahead-row-meta">
+                <span className="draftahead-row-label">{t('privacy.mode.label')}</span>
+                <span className="draftahead-row-desc">{t('privacy.mode.desc')}</span>
+                <div className="draftahead-perf-grid">
                   {PRIVACY_MODES.map(mode => (
                     <button
                       key={mode}
                       type="button"
-                      className={`nextcue-perf-card ${
-                        config.privacy.mode === mode ? 'nextcue-perf-card-active' : ''
+                      className={`draftahead-perf-card ${
+                        config.privacy.mode === mode ? 'draftahead-perf-card-active' : ''
                       }`}
-                      data-nextcue-privacy-mode={mode}
+                      data-draftahead-privacy-mode={mode}
                       disabled={busy}
                       onClick={() => void handleSelectPrivacyMode(mode)}
                     >
-                      <span className="nextcue-perf-title">{t(`privacy.mode.${mode}`)}</span>
-                      <span className="nextcue-perf-hint">{t(`privacy.mode.${mode}.hint`)}</span>
+                      <span className="draftahead-perf-title">{t(`privacy.mode.${mode}`)}</span>
+                      <span className="draftahead-perf-hint">{t(`privacy.mode.${mode}.hint`)}</span>
                     </button>
                   ))}
                 </div>
               </div>
 
-              <div className="nextcue-divider" />
+              <div className="draftahead-divider" />
 
               {/* Granular 8-Permission Matrix */}
-              <div className="nextcue-row-meta">
-                <span className="nextcue-row-label">{t('privacy.perms.title')}</span>
+              <div className="draftahead-row-meta">
+                <span className="draftahead-row-label">{t('privacy.perms.title')}</span>
               </div>
 
               {PERMISSION_KEYS.map((perm, idx) => {
                 const locked = isStrictMode && perm !== 'sessionContext'
                 return (
                   <React.Fragment key={perm}>
-                    {idx > 0 && <div className="nextcue-divider" />}
-                    <label className="nextcue-row">
-                      <span className="nextcue-row-meta">
-                        <span className="nextcue-row-label">
+                    {idx > 0 && <div className="draftahead-divider" />}
+                    <label className="draftahead-row">
+                      <span className="draftahead-row-meta">
+                        <span className="draftahead-row-label">
                           {t(`privacy.perm.${perm}.label`)}
                           {locked && (
-                            <span className="nextcue-badge nextcue-badge-warn">
+                            <span className="draftahead-badge draftahead-badge-warn">
                               {t('privacy.perm.strictLocked')}
                             </span>
                           )}
                         </span>
-                        <span className="nextcue-row-desc">{t(`privacy.perm.${perm}.desc`)}</span>
+                        <span className="draftahead-row-desc">{t(`privacy.perm.${perm}.desc`)}</span>
                       </span>
                       <input
                         type="checkbox"
-                        className="nextcue-switch"
-                        data-nextcue-perm={perm}
+                        className="draftahead-switch"
+                        data-draftahead-perm={perm}
                         checked={config.privacy.permissions[perm]}
                         disabled={locked || busy}
                         onChange={e => void handleTogglePermission(perm, e.target.checked)}
@@ -2686,22 +2686,22 @@ export function createSettingsView(
                 )
               })}
 
-              <div className="nextcue-divider" />
+              <div className="draftahead-divider" />
 
               {/* Authorized Providers */}
-              <div className="nextcue-row-meta">
-                <span className="nextcue-row-label">{t('model.providers.title')}</span>
+              <div className="draftahead-row-meta">
+                <span className="draftahead-row-label">{t('model.providers.title')}</span>
                 {authorizedProviders.length === 0 ? (
-                  <span className="nextcue-row-desc">{t('model.providers.empty')}</span>
+                  <span className="draftahead-row-desc">{t('model.providers.empty')}</span>
                 ) : (
-                  <div className="nextcue-pill-list">
+                  <div className="draftahead-pill-list">
                     {authorizedProviders.map(provider => (
-                      <span key={provider} className="nextcue-pill">
+                      <span key={provider} className="draftahead-pill">
                         <span>{provider}</span>
                         <button
                           type="button"
-                          className="nextcue-btn nextcue-btn-sm"
-                          data-nextcue-revoke-provider={provider}
+                          className="draftahead-btn draftahead-btn-sm"
+                          data-draftahead-revoke-provider={provider}
                           disabled={busy}
                           onClick={() => void handleAuthorizeProvider(provider, false)}
                         >
@@ -2714,16 +2714,16 @@ export function createSettingsView(
               </div>
 
               {unauthorizedProviders.length > 0 && (
-                <div className="nextcue-row-meta">
-                  <span className="nextcue-row-label">{t('model.providers.available')}</span>
-                  <div className="nextcue-pill-list">
+                <div className="draftahead-row-meta">
+                  <span className="draftahead-row-label">{t('model.providers.available')}</span>
+                  <div className="draftahead-pill-list">
                     {unauthorizedProviders.map(provider => (
                       <button
                         key={provider}
                         type="button"
-                        className="nextcue-btn"
+                        className="draftahead-btn"
                         disabled={busy}
-                        data-nextcue-authorize-provider={provider}
+                        data-draftahead-authorize-provider={provider}
                         onClick={() => void handleAuthorizeProvider(provider, true)}
                       >
                         {t('model.providers.authorize', { provider })}
@@ -2735,16 +2735,16 @@ export function createSettingsView(
 
               {config.privacy.approvedFallbacks.length > 0 && (
                 <>
-                  <div className="nextcue-divider" />
-                  <div className="nextcue-row-meta">
-                    <span className="nextcue-row-label">{t('fallback.activeList')}</span>
-                    <div className="nextcue-pill-list">
+                  <div className="draftahead-divider" />
+                  <div className="draftahead-row-meta">
+                    <span className="draftahead-row-label">{t('fallback.activeList')}</span>
+                    <div className="draftahead-pill-list">
                       {config.privacy.approvedFallbacks.map(item => (
-                        <span key={`${item.provider}:${item.fromModel}`} className="nextcue-pill">
+                        <span key={`${item.provider}:${item.fromModel}`} className="draftahead-pill">
                           <span>{`${item.provider}: ${item.fromModel} → ${item.toModel}`}</span>
                           <button
                             type="button"
-                            className="nextcue-btn nextcue-btn-sm"
+                            className="draftahead-btn draftahead-btn-sm"
                             disabled={busy}
                             onClick={() => void handleRemoveFallback(item.provider, item.fromModel)}
                           >
@@ -2758,55 +2758,55 @@ export function createSettingsView(
               )}
 
               {/* Collapsible Advanced: Same-Workspace History Allowlist + Storage Overview */}
-              <details className="nextcue-details" data-nextcue-privacy-advanced="true">
-                <summary className="nextcue-details-summary">{t('privacy.advanced.summary')}</summary>
-                <div className="nextcue-details-body">
-                  <div className="nextcue-row-meta" data-nextcue-history-allowlist="true">
-                    <span className="nextcue-row-label">{t('privacy.history.title')}</span>
-                    <span className="nextcue-row-desc">{t('privacy.history.desc')}</span>
+              <details className="draftahead-details" data-draftahead-privacy-advanced="true">
+                <summary className="draftahead-details-summary">{t('privacy.advanced.summary')}</summary>
+                <div className="draftahead-details-body">
+                  <div className="draftahead-row-meta" data-draftahead-history-allowlist="true">
+                    <span className="draftahead-row-label">{t('privacy.history.title')}</span>
+                    <span className="draftahead-row-desc">{t('privacy.history.desc')}</span>
 
                     {!activeSessionId ? (
-                      <div className="nextcue-inline-info" data-nextcue-history-empty="no-session">
+                      <div className="draftahead-inline-info" data-draftahead-history-empty="no-session">
                         {t('privacy.history.emptyNoSession')}
                       </div>
                     ) : projectMemory.status !== 'ready' ? (
-                      <div className="nextcue-inline-info" data-nextcue-history-empty="unavailable">
+                      <div className="draftahead-inline-info" data-draftahead-history-empty="unavailable">
                         {t('privacy.history.emptyUnavailable')}
                       </div>
                     ) : isStrictMode ? (
-                      <div className="nextcue-inline-note" data-nextcue-history-strict="true">
+                      <div className="draftahead-inline-note" data-draftahead-history-strict="true">
                         {t('privacy.history.strictLocked')}
                       </div>
                     ) : projectMemory.availableHistorySessions.length === 0 ? (
-                      <div className="nextcue-inline-info" data-nextcue-history-empty="none">
+                      <div className="draftahead-inline-info" data-draftahead-history-empty="none">
                         {t('privacy.history.noneInWorkspace')}
                       </div>
                     ) : (
                       <>
-                        <div className="nextcue-history-list">
+                        <div className="draftahead-history-list">
                           {projectMemory.availableHistorySessions.map(item => {
                             const checked = selectedHistoryIds.includes(item.id)
                             return (
                               <label
                                 key={item.id}
-                                className="nextcue-history-row"
-                                data-nextcue-history-item={item.id}
+                                className="draftahead-history-row"
+                                data-draftahead-history-item={item.id}
                               >
                                 <input
                                   type="checkbox"
-                                  className="nextcue-switch"
+                                  className="draftahead-switch"
                                   checked={checked}
                                   disabled={busy}
                                   onChange={e =>
                                     handleToggleHistorySelection(item.id, e.target.checked)
                                   }
                                 />
-                                <span className="nextcue-row-meta">
-                                  <span className="nextcue-row-label">
-                                    {item.title ? item.title : <span className="nextcue-mono">{item.id}</span>}
+                                <span className="draftahead-row-meta">
+                                  <span className="draftahead-row-label">
+                                    {item.title ? item.title : <span className="draftahead-mono">{item.id}</span>}
                                   </span>
                                   {(item.title || item.updatedAt) && (
-                                    <span className="nextcue-row-desc">
+                                    <span className="draftahead-row-desc">
                                       {[item.title ? item.id : null, item.updatedAt ?? null]
                                         .filter(Boolean)
                                         .join(' · ')}
@@ -2820,8 +2820,8 @@ export function createSettingsView(
                         <div>
                           <button
                             type="button"
-                            className="nextcue-btn nextcue-btn-primary"
-                            data-nextcue-history-save="true"
+                            className="draftahead-btn draftahead-btn-primary"
+                            data-draftahead-history-save="true"
                             disabled={busy}
                             onClick={() => void handleSaveHistoryAllowlist()}
                           >
@@ -2832,17 +2832,17 @@ export function createSettingsView(
                     )}
                   </div>
 
-                  <div className="nextcue-divider" />
+                  <div className="draftahead-divider" />
 
-                  <div className="nextcue-row-meta">
-                    <span className="nextcue-row-label">{t('privacy.storage.title')}</span>
-                    <span className="nextcue-row-desc">{t('privacy.storage.desc')}</span>
+                  <div className="draftahead-row-meta">
+                    <span className="draftahead-row-label">{t('privacy.storage.title')}</span>
+                    <span className="draftahead-row-desc">{t('privacy.storage.desc')}</span>
                   </div>
                   <div>
                     <button
                       type="button"
-                      className="nextcue-btn nextcue-btn-danger"
-                      data-nextcue-privacy-clear-all="true"
+                      className="draftahead-btn draftahead-btn-danger"
+                      data-draftahead-privacy-clear-all="true"
                       disabled={busy}
                       onClick={() => setConfirmClear('privacy_all')}
                     >
@@ -2850,13 +2850,13 @@ export function createSettingsView(
                     </button>
                   </div>
                   {confirmClear === 'privacy_all' && (
-                    <div className="nextcue-confirm-box" role="alert">
+                    <div className="draftahead-confirm-box" role="alert">
                       <span>{t('memory.clear.allConfirm')}</span>
-                      <div className="nextcue-row-wrap">
+                      <div className="draftahead-row-wrap">
                         <button
                           type="button"
-                          className="nextcue-btn nextcue-btn-sm nextcue-btn-danger"
-                          data-nextcue-confirm-clear="privacy_all"
+                          className="draftahead-btn draftahead-btn-sm draftahead-btn-danger"
+                          data-draftahead-confirm-clear="privacy_all"
                           disabled={busy}
                           onClick={() => void handleClearAllMemory()}
                         >
@@ -2864,7 +2864,7 @@ export function createSettingsView(
                         </button>
                         <button
                           type="button"
-                          className="nextcue-btn nextcue-btn-sm"
+                          className="draftahead-btn draftahead-btn-sm"
                           onClick={() => setConfirmClear(null)}
                         >
                           {t('memory.clear.cancelBtn')}
@@ -2877,32 +2877,32 @@ export function createSettingsView(
             </section>
 
             {/* Section 7: About */}
-            <section className="nextcue-card" data-nextcue-section="about">
-              <h3 className="nextcue-card-title">{t('section.about')}</h3>
+            <section className="draftahead-card" data-draftahead-section="about">
+              <h3 className="draftahead-card-title">{t('section.about')}</h3>
 
-              <div className="nextcue-row">
-                <div className="nextcue-row-meta">
-                  <span className="nextcue-row-label">{t('about.product')}</span>
-                  <span className="nextcue-row-desc">
-                    {`${t('about.versionLabel')}: ${NEXTCUE_VERSION} · ${t(
+              <div className="draftahead-row">
+                <div className="draftahead-row-meta">
+                  <span className="draftahead-row-label">{t('about.product')}</span>
+                  <span className="draftahead-row-desc">
+                    {`${t('about.versionLabel')}: ${DRAFTAHEAD_VERSION} · ${t(
                       'about.licenseLabel',
-                    )}: ${NEXTCUE_LICENSE}`}
+                    )}: ${DRAFTAHEAD_LICENSE}`}
                   </span>
                 </div>
-                <span className="nextcue-badge">{NEXTCUE_LICENSE}</span>
+                <span className="draftahead-badge">{DRAFTAHEAD_LICENSE}</span>
               </div>
 
-              <div className="nextcue-divider" />
+              <div className="draftahead-divider" />
 
-              <div className="nextcue-row-meta">
-                <span className="nextcue-row-label">{t('about.commitments.title')}</span>
-                <p className="nextcue-card-desc">{t('about.commitments.body')}</p>
+              <div className="draftahead-row-meta">
+                <span className="draftahead-row-label">{t('about.commitments.title')}</span>
+                <p className="draftahead-card-desc">{t('about.commitments.body')}</p>
               </div>
 
-              <details className="nextcue-details">
-                <summary className="nextcue-details-summary">{t('about.advanced.summary')}</summary>
-                <div className="nextcue-details-body">
-                  <p className="nextcue-card-desc">{t('about.advanced.body')}</p>
+              <details className="draftahead-details">
+                <summary className="draftahead-details-summary">{t('about.advanced.summary')}</summary>
+                <div className="draftahead-details-body">
+                  <p className="draftahead-card-desc">{t('about.advanced.body')}</p>
                 </div>
               </details>
             </section>

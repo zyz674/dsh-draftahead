@@ -43,9 +43,9 @@ export async function frames(response) {
 }
 
 export async function fixture(t, { editable = true, name = 'default', enabled = true } = {}) {
-  const home = await mkdtemp(join(tmpdir(), 'nextcue-test-'))
+  const home = await mkdtemp(join(tmpdir(), 'draftahead-test-'))
   const row = { enabled, unrelated: 'must survive' }
-  const entry = { options: { id: 'nextcue' } }
+  const entry = { options: { id: 'draftahead' } }
   const routes = new Map()
   const listeners = new Map()
   const effects = []

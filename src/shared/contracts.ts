@@ -5,7 +5,7 @@ import { ACTIONS, FAILURE_CODES, GENERAL_FAILURE_CODES, LIMITS, OUTCOMES, PLATFO
 export { ACTIONS, DEFAULT_CONFIG, DEFAULT_SHORTCUTS, FAILURE_CODES, LIMITS, OUTCOMES, PATHS,
   PLATFORMS, REASONING_OFF_STATES, ROUTE_FAILURE_CODES, TURN_PHASES } from './constants.ts'
 
-// NextCue v1 frozen shared contracts. Plugin-owned types, not declarations of DSH APIs.
+// DraftAhead v1 frozen shared contracts. Plugin-owned types, not declarations of DSH APIs.
 
 const id = z.string().regex(/^\S(?:.*\S)?$/u)
 const positiveInt = z.int().positive()
@@ -107,7 +107,7 @@ export const ConfigSchema = z.strictObject({
   local: LocalConfigSchema,
   privacy: PrivacySchema,
 })
-export type NextCueConfig = z.infer<typeof ConfigSchema>
+export type DraftAheadConfig = z.infer<typeof ConfigSchema>
 
 // POST /turn binds a view to a live round, an idle draft snapshot, or a manual-only latest completed turn.
 export type TurnPhase = typeof TURN_PHASES[number]
@@ -252,13 +252,13 @@ export type PeriodStats = {
 export type Statistics = { day: PeriodStats; month: PeriodStats }
 
 export type SettingsRequest = { op: 'read' } | {
-  [K in keyof NextCueConfig]: {
-    op: 'write'; policyRev: string; section: K; value: NextCueConfig[K]
+  [K in keyof DraftAheadConfig]: {
+    op: 'write'; policyRev: string; section: K; value: DraftAheadConfig[K]
   }
-}[keyof NextCueConfig]
+}[keyof DraftAheadConfig]
 export type SettingsSnapshot = {
   policyRev: string
-  config: NextCueConfig
+  config: DraftAheadConfig
   canEditLine: boolean
 }
 
@@ -291,7 +291,7 @@ export type FeedbackRequest = RequestKey & {
   index: Candidate['index']
   action: 'shown' | 'accept' | 'partial' | 'dismiss' | 'ignore'
 }
-export type NextCueApi = {
+export type DraftAheadApi = {
   turn: { request: TurnRequest; response: TurnAnchor }
   predict: { request: PredictionRequest; response: AsyncIterable<PredictionFrame> }
   settings: { request: SettingsRequest; response: SettingsSnapshot }
