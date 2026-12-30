@@ -5,9 +5,13 @@ All notable changes to **NextCue (`dsh-nextcue`)** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] — v1.0.0 Release Preparation
+## [1.0.0] - 2026-12-30
 
-> **Release status**: Core Host, Core, Client, security/concurrency audit, CI workflow, offline Eval, brand visual assets, open-source documentation, and Phase 6B full AC-01–AC-13 candidate-package verification (`docs/release/v1.0.0-verification-report.md`) are complete; public publication to GitHub Releases, npm, and `awesome-dsh-plugin` is scheduled for Phase 7.
+### Verification and installation
+
+- `[Real DSH]` The [candidate verification report](docs/release/v1.0.0-verification-report.md) covers AC-01–AC-12 on Windows 11 with DSH `0.4.0-rc.1` Web UI and a controlled local SSE endpoint. AC-13 checks used synthetic responses to verify outcome tracking. None of the 19 prediction requests included tools or exposed the five tested classes of synthetic secrets.
+- `[Real DSH]` The prebuilt `.tgz` installed without compilation and supported upgrading from `0.0.0-arch.0`. After removal, profile override cleanup and restart, all seven routes returned HTTP 404. A clean Git checkout omits `dist/`. With pnpm `12.31.0`, Git installation required commit-specific `allowBuilds` approval and a local `prepack` build.
+- `[Unverified]` The candidate tests did not establish live cloud quality, latency, caching or billing, native Chinese IME behavior, macOS, Linux, Electron, or coexistence with third-party prediction plugins. The report excludes hosted CI, public installation and market approval.
 
 ### Added
 
@@ -39,6 +43,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Read-only competing plugin detection**: Inspects public `pluginInventory.list()` and `conversation.input.overlay` slot registrations to surface non-blocking coexistence notices for `dsh-composer-predictions`, `@bosaiting/dsh-composer-predictions`, `@michengai/dsh-codex-ui/composer`, or unknown third-party overlays without modifying other plugins.
 
 #### Quality Assurance, Brand & Open-Source Assets
-- **Automated tests & offline AC-13 Eval suite**: 144 unit/scaffold/Host integration tests plus 30 deterministic offline AC-13 evaluation cases covering constraint precedence, tool progress, silence, deduplication, chunking, workspace isolation, redaction, and feedback distillation.
+- `[Auto Test]` All 144 unit, scaffold and Host integration tests and all 30 deterministic offline AC-13 evaluation cases passed with no skips. Coverage includes constraint precedence, tool progress, silence, deduplication, chunking, workspace isolation, redaction and feedback distillation.
 - **Original brand identity & sanitized demos**: Added `assets/market-icon.png` (512×512 PNG for `awesome-dsh-plugin` / `dsh-market`), `assets/logo.png`, `assets/banner.png`, and real DSH `0.4.0-rc.1` Web UI demo screenshots in `docs/demos/`.
 - **Open-source governance & bilingual docs**: Added `README.md`, `README.zh-CN.md`, `LICENSE` (MIT), `CONTRIBUTING.md`, `THIRD_PARTY_NOTICES.md`, `CHANGELOG.md`, and GitHub Issue templates.

@@ -15,7 +15,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563EB.svg" alt="MIT License"></a>
   <a href="docs/spec/00-dsh-interface-spec.md"><img src="https://img.shields.io/badge/DSH%20Target-0.4.0--rc.1-0EA5E9.svg" alt="DSH Target 0.4.0-rc.1"></a>
   <a href="THIRD_PARTY_NOTICES.md"><img src="https://img.shields.io/badge/Client%20Bundle-Zero%203rd--Party%20Deps-0F172A.svg" alt="Zero 3rd-Party Client Deps"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/status-v1.0.0%20Release%20Prep-334155.svg" alt="v1.0.0 Release Prep"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/status-v1.0.0-334155.svg" alt="v1.0.0"></a>
 </p>
 
 ---
@@ -76,7 +76,7 @@ Blends natively into DSH's Settings dialog (`NextCue 智能预测`), tracking on
 
 ### Step 1: Install `dsh-nextcue`
 
-Choose any of the three prebuilt installation paths (no host source edits and no user compilation required; public remote install links take effect with the official `v1.0.0` release; `dsh plugin` CLI requires `pnpm` on `PATH`):
+The prebuilt packages require no host source edits or local compilation. To use the `dsh plugin` CLI, make sure `pnpm` is on your `PATH`.
 
 #### Option A — DSH Market (`dsh-market`, Prebuilt — Recommended)
 Search for **`NextCue`** (`dsh-nextcue`) inside `dsh-market` and install with one click.
@@ -86,12 +86,11 @@ Search for **`NextCue`** (`dsh-nextcue`) inside `dsh-market` and install with on
 Install the prebuilt npm package into your target profile (e.g., `web`) with zero build scripts and zero local compilation:
 
 ```bash
-# From npm (available upon v1.0.0 npm publish, recommended)
 dsh plugin --profile web add dsh-nextcue
 ```
 
 #### Option C — GitHub Releases Prebuilt Tarball (`.tgz`, Prebuilt — Recommended)
-Download the prebuilt `dsh-nextcue-<version>.tgz` package from [GitHub Releases](https://github.com/zyz674/dsh-nextcue/releases) *(available upon `v1.0.0` release)* and install offline with zero compilation:
+Download [`dsh-nextcue-1.0.0.tgz`](https://github.com/zyz674/dsh-nextcue/releases/download/v1.0.0/dsh-nextcue-1.0.0.tgz) from GitHub Releases and run the following command from the download directory.
 
 ```bash
 dsh plugin --profile web add ./dsh-nextcue-1.0.0.tgz

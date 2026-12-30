@@ -15,7 +15,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563EB.svg" alt="MIT 协议"></a>
   <a href="docs/spec/00-dsh-interface-spec.md"><img src="https://img.shields.io/badge/DSH%20目标基线-0.4.0--rc.1-0EA5E9.svg" alt="DSH 目标基线 0.4.0-rc.1"></a>
   <a href="THIRD_PARTY_NOTICES.md"><img src="https://img.shields.io/badge/Client%20产物-零第三方运行时依赖-0F172A.svg" alt="Client 零第三方运行时依赖"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/状态-v1.0.0%20发布准备中-334155.svg" alt="v1.0.0 发布准备中"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/状态-v1.0.0-334155.svg" alt="v1.0.0"></a>
 </p>
 
 ---
@@ -76,7 +76,7 @@
 
 ### 第 1 步：安装 `dsh-nextcue`
 
-提供以下三种标准安装方式（均无需修改 DSH 宿主源码；以下 GitHub / Releases / npm 公开安装链接将随 `v1.0.0` 正式发布生效；命令行 `dsh plugin` 依赖 `PATH` 中可用的 `pnpm`）：
+安装预构建包无需修改 DSH 宿主源码或本地编译。使用 `dsh plugin` 命令前，请确认 `PATH` 中有可用的 `pnpm`。
 
 #### 方式一：通过插件市场 `dsh-market` 安装（免编译推荐）
 在 `dsh-market` 中搜索 **`NextCue`** 或 **`dsh-nextcue`** 一键安装。
@@ -86,12 +86,11 @@
 向目标 profile（例如 `web`）安装预构建 npm 包（零构建脚本、零本地编译）：
 
 ```bash
-# 从 npm 安装预构建包（v1.0.0 发布至 npm 后生效，推荐）
 dsh plugin --profile web add dsh-nextcue
 ```
 
 #### 方式三：通过 GitHub Releases 预构建 `.tgz` 离线安装（免编译推荐）
-前往 [GitHub Releases](https://github.com/zyz674/dsh-nextcue/releases) 下载预构建的 `dsh-nextcue-<version>.tgz` 压缩包*（随 `v1.0.0` 正式发布提供）*，执行零编译本地安装：
+从 GitHub Releases 下载预构建包 [`dsh-nextcue-1.0.0.tgz`](https://github.com/zyz674/dsh-nextcue/releases/download/v1.0.0/dsh-nextcue-1.0.0.tgz)，在下载目录中运行以下命令。
 
 ```bash
 dsh plugin --profile web add ./dsh-nextcue-1.0.0.tgz
